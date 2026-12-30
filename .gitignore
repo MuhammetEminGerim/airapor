@@ -47,6 +47,7 @@ boktanisgai/
 tmp/
 *.jpg
 !public/inspection/iskele-kenar-koruma.jpg
+!public/auth/isg-saha-panel.jpg
 dogru_rapor_icerigi.txt
 .maestro/
 .manager/
