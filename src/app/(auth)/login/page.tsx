@@ -307,69 +307,61 @@ function LoginPageContent() {
 
   return (
     <div className="min-h-screen w-full grid lg:grid-cols-2 bg-[#f5f1e7] text-[#20271f]">
-      {/* Sol Marka ve Fotoğraf Paneli (Masaüstü) */}
-      <aside className="relative hidden lg:flex flex-col justify-between bg-[#1b2d22] text-[#f5f1e7] p-10 xl:p-12 overflow-hidden">
-        <Image
-          src="/auth/isg-saha-panel.jpg"
-          alt="Endüstriyel tesis içinde korkuluk ve saha güvenliği kontrolü yapan İSG uzmanı"
-          fill
-          priority
-          sizes="(min-width: 1024px) 50vw, 0vw"
-          className="object-cover object-[center_42%]"
-        />
-        {/* Üst ve alt okunabilirlik degrade katmanları; orta karedeki uzman net kalır */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#15241c]/85 via-transparent via-35% to-[#15241c]/95"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#132119]/95 via-[#16271d]/75 to-transparent"
-        />
-
-        <div className="relative z-10 flex items-center justify-between">
+      {/* Sol Marka ve 3'lü Editoryal Saha Paneli (Masaüstü) */}
+      <aside className="relative hidden lg:flex flex-col justify-between gap-6 bg-[#1c2f24] text-[#f5f1e7] p-8 xl:p-10 overflow-hidden">
+        <div className="flex items-center justify-between shrink-0">
           <Link href="/" className="inline-flex items-center gap-2.5 text-sm tracking-wide">
             <span className="h-9 w-9 rounded-[50%_50%_4px_4px] bg-[#f2c82d] text-[#20271f] flex items-center justify-center shadow-sm">
               <HardHat className="h-5 w-5" />
             </span>
-            <span className="drop-shadow-xs">
+            <span>
               İSG <strong className="font-extrabold">SAHA ASİSTANI</strong>
             </span>
           </Link>
-          <span className="rounded-full border border-[#f5f1e7]/25 bg-[#15241c]/65 backdrop-blur-sm px-3 py-1 text-[11px] font-mono tracking-wider text-[#f2c82d]">
+          <span className="rounded-full border border-[#f5f1e7]/20 bg-[#f5f1e7]/10 px-3 py-1 text-[11px] font-mono tracking-wider text-[#f2c82d]">
             6331 UYUMLU
           </span>
         </div>
 
-        <div className="relative z-10 mt-auto max-w-lg space-y-5">
-          <div className="space-y-2.5">
+        {/* Çerçeveli 3'lü editoryal görsel — üstüne yazı binmeden, yeniden sıkıştırmasız keskin görünüm */}
+        <div className="relative flex-1 min-h-[380px] w-full max-w-[540px] mx-auto rounded-2xl overflow-hidden border border-[#f5f1e7]/15 bg-[#15241c] shadow-2xl shadow-black/30">
+          <Image
+            src="/auth/isg-saha-panel.jpg"
+            alt="Endüstriyel tesis yürüyüş yolu, şantiye iskele denetimi ve yüksekte çalışma KKD güvenliğini gösteren 3'lü İSG saha kolajı"
+            fill
+            priority
+            unoptimized
+            sizes="(min-width: 1024px) 540px, 0vw"
+            className="object-cover object-center"
+          />
+        </div>
+
+        <div className="w-full max-w-[540px] mx-auto space-y-4 shrink-0">
+          <div className="space-y-1.5">
             <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#f2c82d]">
               SAHADAN RAPORA · TEK AKIŞ
             </p>
-            <h2 className="font-serif text-3xl xl:text-[38px] font-medium leading-[1.08] tracking-tight text-[#fbf9f2]">
+            <h2 className="font-serif text-2xl xl:text-[28px] font-medium leading-[1.15] tracking-tight text-[#fbf9f2]">
               Şantiye ve tesis bulgularını dakikalar içinde resmi rapora dönüştürün.
             </h2>
-            <p className="text-sm leading-relaxed text-[#dde4db]">
-              Fotoğrafları yükleyin; 6331 mevzuat taslaklarını inceleyin, kurumsal logonuzla imzaya hazır PDF alın.
-            </p>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-1 text-xs text-[#f0f3ee]">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f5f1e7]/20 bg-[#15241c]/65 backdrop-blur-sm px-3 py-1.5">
+          <div className="flex flex-wrap gap-2 text-xs text-[#e8eee6]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f5f1e7]/15 bg-[#253c2f] px-3 py-1">
               <Camera className="h-3.5 w-3.5 text-[#f2c82d]" />
               Fotoğraflı işaretleme
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f5f1e7]/20 bg-[#15241c]/65 backdrop-blur-sm px-3 py-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f5f1e7]/15 bg-[#253c2f] px-3 py-1">
               <ShieldCheck className="h-3.5 w-3.5 text-[#f2c82d]" />
               Mevzuat eşleşmesi
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f5f1e7]/20 bg-[#15241c]/65 backdrop-blur-sm px-3 py-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f5f1e7]/15 bg-[#253c2f] px-3 py-1">
               <FileCheck2 className="h-3.5 w-3.5 text-[#f2c82d]" />
               Kurumsal A4 PDF
             </span>
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#f5f1e7]/20 pt-4 text-xs text-[#c7d1c4]">
+          <div className="flex items-center justify-between border-t border-[#f5f1e7]/15 pt-3 text-xs text-[#b8c4b5]">
             <span>İSG Uzmanları ve OSGB Ekipleri için</span>
             <span>© 2026 İSG Saha Asistanı</span>
           </div>
