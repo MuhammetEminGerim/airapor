@@ -126,7 +126,15 @@ function CommonFooter({ direction }: { direction: Direction }) {
         <div><span className="lpv-kicker">SAHA EKİBİNİZ İÇİN</span><h2>Bir sonraki denetimin<br />raporu hazır olsun.</h2><p>İSG Saha Asistanı’nı beta süresince ücretsiz deneyin.</p></div>
         <Link className="lpv-button" href={signUpHref}>Ücretsiz beta’ya katıl <ArrowRight size={17} /></Link>
       </section>
-      <footer className="lpv-footer"><Brand /><span>SAHADA DAHA AZ EVRAK, DAHA ÇOK GÖRÜNÜRLÜK.</span><span>© 2026 İSG Saha Asistanı</span></footer>
+      <footer className="lpv-footer">
+        <Brand />
+        <div className="lpv-footer-links" aria-label="Yasal bağlantılar">
+          <Link href="/kullanim-sartlari">Kullanım Şartları</Link>
+          <Link href="/gizlilik-politikasi">Gizlilik Politikası</Link>
+          <Link href="/login">Giriş Yap</Link>
+        </div>
+        <span>© 2026 İSG Saha Asistanı</span>
+      </footer>
     </>
   )
 }

@@ -1,8 +1,9 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { sanitizeRedirectPath } from '@/lib/security'
 
 export async function proxy(request: NextRequest) {
-	let response = NextResponse.next({ request })
+  let response = NextResponse.next({ request })
 
   const redirectWithCookies = (url: URL) => {
     const redirectResponse = NextResponse.redirect(url)
@@ -17,32 +18,35 @@ export async function proxy(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-			getAll() {
-				return request.cookies.getAll()
-			},
-			setAll(cookiesToSet) {
-				cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-				response = NextResponse.next({ request })
-				cookiesToSet.forEach(({ name, value, options }) => {
-					response.cookies.set(name, value, options)
-				})
+        getAll() {
+          return request.cookies.getAll()
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
+          response = NextResponse.next({ request })
+          cookiesToSet.forEach(({ name, value, options }) => {
+            response.cookies.set(name, value, options)
+          })
         },
       },
     }
   )
 
   const { data: { user } } = await supabase.auth.getUser()
+  const { pathname, search } = request.nextUrl
 
-  // Protect dashboard routes
-  if (request.nextUrl.pathname.startsWith('/dashboard') && !user) {
+  // Protect dashboard routes and preserve intended destination
+  if (pathname.startsWith('/dashboard') && !user) {
     const loginUrl = new URL('/login', request.url)
-    loginUrl.searchParams.set('auth', 'session')
+    const nextPath = sanitizeRedirectPath(`${pathname}${search}`, '/dashboard')
+    loginUrl.searchParams.set('next', nextPath)
     return redirectWithCookies(loginUrl)
   }
 
-  // Redirect login/home page to dashboard if already logged in
-  if (request.nextUrl.pathname === '/login' && user) {
-    return redirectWithCookies(new URL('/dashboard', request.url))
+  // Redirect auth pages to dashboard (or safe next target) if already logged in
+  if ((pathname === '/login' || pathname === '/register' || pathname === '/signup') && user) {
+    const safeNext = sanitizeRedirectPath(request.nextUrl.searchParams.get('next'), '/dashboard')
+    return redirectWithCookies(new URL(safeNext, request.url))
   }
 
   return response

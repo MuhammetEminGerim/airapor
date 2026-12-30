@@ -94,14 +94,20 @@
 .lpv-shell-production .lpv-nav-island.is-scrolled .lpv-nav-actions{border-left-color:rgba(64,87,68,.2)}
 @media(max-width:760px){.lpv-shell-production .lpv-nav-island .lpv-nav-actions{gap:6px;margin-left:0;padding-left:8px}.lpv-shell-production .lpv-nav-island .lpv-login{padding:8px 9px;font-size:10px}.lpv-shell-production .lpv-nav-island .lpv-nav-beta{min-height:34px;padding-inline:10px;font-size:10px;gap:5px}.lpv-shell-production .lpv-nav-island .lpv-nav-beta svg{width:13px;height:13px}}
 
-@media(min-width:761px){.lpv-shell-production .lpv-photo-copy{transform:translateY(24px)}}
+@media(min-width:761px){.lpv-shell-production .lpv-photo-copy{padding-top:112px;transform:none}.lpv-shell-production .lpv-detection-note{top:96px}}
+@media(max-width:760px){.lpv-shell-production .lpv-photo-copy{padding-top:92px}.lpv-shell-production .lpv-detection-note{top:14px}}
 
 /* Preserve the Dynamic Island dimensions while the glass surface changes on scroll. */
 .lpv-shell-production .lpv-site-nav.lpv-nav-island.is-scrolled{width:max-content;height:60px;top:16px}
 @media(max-width:760px){.lpv-shell-production .lpv-site-nav.lpv-nav-island.is-scrolled{width:calc(100vw - 24px);height:56px;top:10px}}
 
+/* Footer links */
+.lpv-footer-links{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.lpv-footer-links a{color:#55594f;text-decoration:none;font-size:11px;font-weight:600;transition:color .15s ease}
+.lpv-footer-links a:hover{color:#20271f;text-decoration:underline;text-underline-offset:4px}
+
 /* FAQ section */
-.lpv-faq-section{max-width:1180px;margin:48px auto 12px;padding:40px 28px}
+.lpv-faq-section{max-width:1180px;margin:48px auto 12px;padding:40px 28px;scroll-margin-top:110px}
 .lpv-faq-header{margin-bottom:28px}
 .lpv-faq-header h2{margin:8px 0 0;font-size:clamp(26px,3.2vw,38px);line-height:1.1;letter-spacing:-.02em;color:#27352c}
 .lpv-faq-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}

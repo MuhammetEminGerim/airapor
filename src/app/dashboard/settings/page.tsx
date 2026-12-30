@@ -16,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Switch } from '@/components/ui/switch'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { supabase } from '@/lib/supabase'
-import { Loader2, Info, Settings, Shield, Palette, Building2, HardHat, UploadCloud, Trash2, Sparkles } from 'lucide-react'
+import { Loader2, Info, Settings, Shield, Building2, HardHat, UploadCloud, Trash2, Sparkles, Lock, Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { StatusBanner } from '@/components/features/status-banner'
@@ -52,8 +52,15 @@ export default function SettingsPage() {
   const [osgbLogoUrl, setOsgbLogoUrl] = useState('')
   const [inspectorTitle, setInspectorTitle] = useState('İş Güvenliği Uzmanı')
   const [certificateNo, setCertificateNo] = useState('')
+  const [plan, setPlan] = useState('free')
   const [isgUpdating, setIsgUpdating] = useState(false)
   const [isgBanner, setIsgBanner] = useState<BannerState | null>(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [passwordUpdating, setPasswordUpdating] = useState(false)
+  const [passwordBanner, setPasswordBanner] = useState<BannerState | null>(null)
 
   const trimmedName = fullName.trim()
   const trimmedApiKey = apiKey.trim()
@@ -97,13 +104,14 @@ export default function SettingsPage() {
 
         const { data, error } = await supabase
           .from('profiles')
-          .select('full_name, gemini_api_key, company_name, company_logo_url, osgb_name, osgb_logo_url, inspector_title, certificate_no')
+          .select('full_name, plan, gemini_api_key, company_name, company_logo_url, osgb_name, osgb_logo_url, inspector_title, certificate_no')
           .eq('id', user.id)
           .single()
 
         if (error) throw error
 
         setFullName(data?.full_name || '')
+        setPlan(data?.plan || 'free')
         setCompanyName(data?.company_name || '')
         setCompanyLogoUrl(data?.company_logo_url || '')
         setOsgbName(data?.osgb_name || '')
@@ -310,6 +318,55 @@ export default function SettingsPage() {
     }
   }
 
+  const updatePassword = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+
+    if (newPassword.length < 6) {
+      setPasswordBanner({
+        state: 'error',
+        title: 'Şifre güncellenemedi',
+        message: 'Yeni şifre en az 6 karakter olmalıdır.',
+      })
+      return
+    }
+
+    if (newPassword !== confirmNewPassword) {
+      setPasswordBanner({
+        state: 'error',
+        title: 'Şifre güncellenemedi',
+        message: 'Girilen şifreler birbiriyle uyuşmuyor.',
+      })
+      return
+    }
+
+    setPasswordUpdating(true)
+    setPasswordBanner({
+      state: 'loading',
+      title: 'Şifre güncelleniyor',
+      message: 'Yeni şifreniz kaydediliyor.',
+    })
+
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword })
+      if (error) throw error
+
+      setNewPassword('')
+      setConfirmNewPassword('')
+      setPasswordBanner({
+        state: 'success',
+        title: 'Şifre güncellendi',
+        message: 'Yeni şifreniz aktif edildi.',
+      })
+      toast.success('Şifreniz güncellendi.')
+    } catch (error) {
+      const message = getReadableErrorMessage(error, 'Şifre güncellenemedi.')
+      setPasswordBanner({ state: 'error', title: 'Şifre güncellenemedi', message })
+      toast.error(message)
+    } finally {
+      setPasswordUpdating(false)
+    }
+  }
+
   const updateApiKey = async () => {
     if (!userId || apiKeyError) {
       setApiBanner({
@@ -380,27 +437,20 @@ export default function SettingsPage() {
       </div>
 
       <Tabs defaultValue="isg" className="w-full space-y-6">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 max-w-2xl h-auto p-1.5 bg-muted/70 rounded-xl border border-border gap-1">
+        <TabsList className="grid w-full grid-cols-3 max-w-xl h-auto p-1.5 bg-muted/70 rounded-xl border border-border gap-1">
           <TabsTrigger
             value="isg"
             className="py-2.5 px-3 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm transition-all"
           >
             <HardHat className="h-4 w-4 text-amber-600" />
-            İSG & Firma
+            İSG &amp; Firma
           </TabsTrigger>
           <TabsTrigger
             value="account"
             className="py-2.5 px-3 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm transition-all"
           >
             <Settings className="h-4 w-4" />
-            Hesap
-          </TabsTrigger>
-          <TabsTrigger
-            value="app"
-            className="py-2.5 px-3 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm transition-all"
-          >
-            <Palette className="h-4 w-4" />
-            Görünüm
+            Hesap &amp; Güvenlik
           </TabsTrigger>
           <TabsTrigger
             value="api"
@@ -589,12 +639,19 @@ export default function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* 2. SEKME: HESAP BİLGİLERİ */}
+        {/* 2. SEKME: HESAP & GÜVENLİK */}
         <TabsContent value="account" className="space-y-6 mt-0">
           <Card className="border shadow-sm">
             <CardHeader>
-              <CardTitle className="text-lg font-bold">Hesap Bilgileri</CardTitle>
-              <CardDescription>Profil bilgilerinizi buradan güncelleyebilirsiniz.</CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-lg font-bold">Hesap Bilgileri</CardTitle>
+                  <CardDescription>Profil bilgilerinizi ve aktif planınızı görüntüleyin.</CardDescription>
+                </div>
+                <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                  {plan === 'enterprise' ? 'Kurumsal Plan' : plan === 'pro' ? 'Pro Plan' : 'Ücretsiz Plan'}
+                </span>
+              </div>
             </CardHeader>
             <CardContent className="space-y-6">
               {profileBanner ? (
@@ -609,17 +666,17 @@ export default function SettingsPage() {
                   </AvatarFallback>
                 </Avatar>
                 <div className="flex flex-col gap-1.5">
-                  <h3 className="font-semibold text-sm">Profil Fotoğrafı</h3>
+                  <h3 className="font-semibold text-sm">Profil Simgesi</h3>
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <div className="text-xs text-muted-foreground flex items-center gap-1.5 cursor-help bg-muted/60 px-2.5 py-1 rounded-md w-fit border">
                           <Info className="h-3 w-3" />
-                          Gravatar Otomatik Yönetilir
+                          Baş Harf Avatarı
                         </div>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>Profil fotoğrafı olarak adınızın baş harfi gösterilir; bireysel fotoğraf yükleme henüz hazır değil.</p>
+                        <p>Profil simgesi olarak adınızın baş harfi kullanılır.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -654,14 +711,92 @@ export default function SettingsPage() {
               </Button>
             </CardFooter>
           </Card>
-        </TabsContent>
 
-        {/* 3. SEKME: GÖRÜNÜM & UYGULAMA TERCİHLERİ */}
-        <TabsContent value="app" className="space-y-6 mt-0">
           <Card className="border shadow-sm">
             <CardHeader>
-              <CardTitle className="text-lg font-bold">Uygulama Tercihleri</CardTitle>
-              <CardDescription>Uygulamanın bildirim ve davranış ayarlarını yapılandırın.</CardDescription>
+              <CardTitle className="text-lg font-bold flex items-center gap-2">
+                <Lock className="h-4 w-4 text-amber-600" />
+                Şifre Değiştir
+              </CardTitle>
+              <CardDescription>Hesabınız için yeni bir giriş şifresi belirleyin.</CardDescription>
+            </CardHeader>
+            <form onSubmit={updatePassword}>
+              <CardContent className="space-y-4">
+                {passwordBanner ? (
+                  <StatusBanner
+                    state={passwordBanner.state}
+                    title={passwordBanner.title}
+                    message={passwordBanner.message}
+                  />
+                ) : null}
+
+                <div className="grid gap-4 max-w-md">
+                  <div className="space-y-2">
+                    <Label htmlFor="settings-new-password">Yeni Şifre</Label>
+                    <div className="relative">
+                      <Input
+                        id="settings-new-password"
+                        type={showNewPassword ? 'text' : 'password'}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        autoComplete="new-password"
+                        minLength={6}
+                        placeholder="En az 6 karakter"
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-2.5 p-0.5 text-muted-foreground hover:text-foreground"
+                        aria-label={showNewPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                      >
+                        {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="settings-confirm-password">Yeni Şifre (Tekrar)</Label>
+                    <div className="relative">
+                      <Input
+                        id="settings-confirm-password"
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        autoComplete="new-password"
+                        minLength={6}
+                        placeholder="Şifrenizi tekrar girin"
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-2.5 p-0.5 text-muted-foreground hover:text-foreground"
+                        aria-label={showConfirmPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                      >
+                        {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+              <CardFooter className="bg-muted/20 border-t py-4 flex justify-end">
+                <Button
+                  type="submit"
+                  disabled={passwordUpdating || !newPassword || !confirmNewPassword}
+                  className="bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-sm"
+                >
+                  {passwordUpdating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Şifreyi Güncelle
+                </Button>
+              </CardFooter>
+            </form>
+          </Card>
+
+          <Card className="border shadow-sm">
+            <CardHeader>
+              <CardTitle className="text-lg font-bold">Bildirim Tercihleri</CardTitle>
+              <CardDescription>Rapor oluşturma ve paylaşım bildirimleri.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between space-x-2 border p-4 rounded-xl bg-muted/30">

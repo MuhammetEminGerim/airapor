@@ -24,8 +24,8 @@ export default function SiteNav({ variant }: { variant?: NavbarVariant }) {
       </Link>
       <nav aria-label="Ana menü">
         <a href="#nasil-calisir">Nasıl çalışır</a>
-        <a href="#mevzuat">Mevzuat</a>
         <a href="#rapor">Rapor örneği</a>
+        <a href="#mevzuat">Mevzuat</a>
         <a href="#sorular">SSS</a>
       </nav>
       <div className="lpv-nav-actions">
