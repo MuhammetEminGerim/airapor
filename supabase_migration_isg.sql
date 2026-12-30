@@ -30,20 +30,48 @@ values ('isg-photos', 'isg-photos', true)
 on conflict (id) do nothing;
 
 -- 6. Storage Bucket Güvenlik Politikaları (RLS)
--- Authenticated kullanıcılar kendi fotoğraflarını yükleyebilir
-create policy "Authenticated users can upload inspection photos"
-  on storage.objects for insert
-  to authenticated
-  with check (bucket_id = 'isg-photos');
+-- Kullanıcılar yalnızca kendi `auth.uid()` klasörü altındaki nesneleri yönetebilir.
+-- Bucket `public = true` olduğundan paylaşılan rapordaki doğrudan dosya URL'leri
+-- (tahmin edilemeyen UUID yolları) herkese açık görüntülenmeye devam eder;
+-- ancak bucket listeleme / klasör tarama ve başka kullanıcı klasörüne yazma kapatılır.
+do $$
+begin
+  drop policy if exists "Authenticated users can upload inspection photos" on storage.objects;
+  drop policy if exists "Public inspection photos are viewable" on storage.objects;
+  drop policy if exists "Users can update their own inspection photos" on storage.objects;
+  drop policy if exists "Users can read their own inspection photos" on storage.objects;
+  drop policy if exists "Users can delete their own inspection photos" on storage.objects;
 
--- Herkes (paylaşılan raporlar dahil) fotoğrafları görüntüleyebilir
-create policy "Public inspection photos are viewable"
-  on storage.objects for select
-  to public
-  using (bucket_id = 'isg-photos');
+  create policy "Authenticated users can upload inspection photos"
+    on storage.objects for insert to authenticated
+    with check (
+      bucket_id = 'isg-photos'
+      and (select auth.uid())::text = (storage.foldername(name))[1]
+    );
 
--- Kullanıcılar kendi yükledikleri fotoğrafları silebilir
-create policy "Users can delete their own inspection photos"
-  on storage.objects for delete
-  to authenticated
-  using (bucket_id = 'isg-photos' and auth.uid() = owner);
+  create policy "Users can read their own inspection photos"
+    on storage.objects for select to authenticated
+    using (
+      bucket_id = 'isg-photos'
+      and (select auth.uid())::text = (storage.foldername(name))[1]
+    );
+
+  create policy "Users can update their own inspection photos"
+    on storage.objects for update to authenticated
+    using (
+      bucket_id = 'isg-photos'
+      and (select auth.uid())::text = (storage.foldername(name))[1]
+    )
+    with check (
+      bucket_id = 'isg-photos'
+      and (select auth.uid())::text = (storage.foldername(name))[1]
+    );
+
+  create policy "Users can delete their own inspection photos"
+    on storage.objects for delete to authenticated
+    using (
+      bucket_id = 'isg-photos'
+      and (select auth.uid())::text = (storage.foldername(name))[1]
+    );
+end
+$$;

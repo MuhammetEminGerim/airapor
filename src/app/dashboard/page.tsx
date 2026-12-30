@@ -29,46 +29,30 @@ const CACHE_KEY_DOF = 'isg_cache_open_dof'
 const CACHE_KEY_USER = 'isg_cache_user_name'
 
 export default function DashboardPage() {
-  // Stale-While-Revalidate (Anında Render Önbelleği)
-  const [openDof, setOpenDof] = useState<number>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = sessionStorage.getItem(CACHE_KEY_DOF)
-        if (cached !== null) return Number(cached)
-      } catch {}
-    }
-    return 0
-  })
-
-  const [recentReports, setRecentReports] = useState<DashboardReport[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = sessionStorage.getItem(CACHE_KEY_REPORTS)
-        if (cached) return JSON.parse(cached)
-      } catch {}
-    }
-    return []
-  })
-
-  const [userName, setUserName] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = sessionStorage.getItem(CACHE_KEY_USER)
-        if (cached) return cached
-      } catch {}
-    }
-    return 'Kullanıcı'
-  })
-
-  // Eğer önbellekten rapor geldiyse bekleme animasyonuna gerek yok, anında göster
-  const [isLoading, setIsLoading] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return !sessionStorage.getItem(CACHE_KEY_REPORTS)
-    }
-    return true
-  })
+  // The first render must match on server and client; browser cache is restored after hydration.
+  const [openDof, setOpenDof] = useState<number>(0)
+  const [recentReports, setRecentReports] = useState<DashboardReport[]>([])
+  const [userName, setUserName] = useState('Kullanıcı')
+  const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
+    try {
+      const cachedDof = sessionStorage.getItem(CACHE_KEY_DOF)
+      const cachedReports = sessionStorage.getItem(CACHE_KEY_REPORTS)
+      const cachedUser = sessionStorage.getItem(CACHE_KEY_USER)
+      if (cachedDof !== null && Number.isFinite(Number(cachedDof))) setOpenDof(Number(cachedDof))
+      if (cachedReports) {
+        const parsedReports = JSON.parse(cachedReports)
+        if (Array.isArray(parsedReports)) {
+          setRecentReports(parsedReports)
+          setIsLoading(false)
+        }
+      }
+      if (cachedUser) setUserName(cachedUser)
+    } catch {
+      // Ignore invalid or unavailable browser cache and use the fresh server response.
+    }
+
     const fetchData = async () => {
       const timer = createDevTimer('dashboard-home')
       try {
@@ -98,7 +82,11 @@ export default function DashboardPage() {
 
         if (profileRes.data?.full_name) {
           setUserName(profileRes.data.full_name)
-          sessionStorage.setItem(CACHE_KEY_USER, profileRes.data.full_name)
+          try {
+            sessionStorage.setItem(CACHE_KEY_USER, profileRes.data.full_name)
+          } catch {
+            // Tarayıcı depolama kotası veya gizli mod kısıtı yoksayılır
+          }
         }
 
         if (reportsRes.error) {
@@ -116,8 +104,12 @@ export default function DashboardPage() {
           setRecentReports(loadedReports)
 
           // Bir sonraki yenilemede 0 ms gecikmeyle anında açılması için önbelleğe al
-          sessionStorage.setItem(CACHE_KEY_REPORTS, JSON.stringify(loadedReports))
-          sessionStorage.setItem(CACHE_KEY_DOF, String(computedOpenDof))
+          try {
+            sessionStorage.setItem(CACHE_KEY_REPORTS, JSON.stringify(loadedReports))
+            sessionStorage.setItem(CACHE_KEY_DOF, String(computedOpenDof))
+          } catch {
+            // Büyük rapor/base64 görsel kotayı aşarsa hata bildirimini tetikleme
+          }
         }
 
         timer.mark('reports-ready', { reports: reportsRes.data?.length ?? 0 })
@@ -135,9 +127,12 @@ export default function DashboardPage() {
 
   const greetingName = userName.trim().split(/\s+/)[0] || 'Kullanıcı'
 
-  const today = new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: 'long', weekday: 'long' }).format(new Date())
+  const today = new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: 'long', weekday: 'long', timeZone: 'Europe/Istanbul' }).format(new Date())
   const latestReport = recentReports[0]
-  const latestOpenFinding = latestReport?.isg_data?.findings?.find((finding) => finding.status === 'open')
+  const latestOpenFindingReport = recentReports.find((report) => report.isg_data?.findings?.some((finding) => finding.status === 'open'))
+  const latestOpenFinding = latestOpenFindingReport?.isg_data?.findings?.find((finding) => finding.status === 'open')
+  const latestFindingCount = latestReport?.isg_data?.findings?.length ?? 0
+  const latestOpenCount = latestReport?.isg_data?.findings?.filter((finding) => finding.status === 'open').length ?? 0
   const hasOpenDof = openDof > 0
 
   return (
@@ -153,25 +148,48 @@ export default function DashboardPage() {
         </Link>
       </header>
 
-      <section className="dashboard-focus-grid dashboard-focus-grid-single" aria-label="Öncelikli durum">
+      <section className="dashboard-focus-grid" aria-label="Öncelikli durum ve son rapor">
         <article className={`dashboard-focus-card ${hasOpenDof ? 'has-alert' : 'is-clear'}`}>
           <div className="dashboard-focus-icon">
             {hasOpenDof ? <AlertTriangle size={21} /> : <CheckCircle2 size={21} />}
           </div>
           <div className="dashboard-focus-content">
             <span className="dashboard-redesign-label">{hasOpenDof ? 'DİKKAT GEREKTİREN DURUM' : 'DURUM TEMİZ'}</span>
-            <h2>{hasOpenDof ? `${openDof} açık aksiyon bekliyor` : 'Açık aksiyon bulunmuyor'}</h2>
+            <h2>{hasOpenDof ? `Son 4 raporda ${openDof} açık aksiyon` : 'Son 4 raporda açık aksiyon yok'}</h2>
             <p>
               {hasOpenDof
-                ? (latestOpenFinding?.description || 'Rapor arşivindeki açık düzeltici faaliyetleri gözden geçir.')
-                : 'Son raporlarında bekleyen bir düzeltici faaliyet görünmüyor.'}
+                ? (latestOpenFinding?.description || 'Son dört rapordaki bekleyen düzeltici faaliyetleri gözden geçir.')
+                : 'Gösterilen son dört raporda bekleyen bir düzeltici faaliyet görünmüyor.'}
             </p>
             {hasOpenDof ? (
-              <Link href="/dashboard/reports">
-                Aksiyonları incele <ArrowRight size={14} />
+              <Link href={latestOpenFindingReport ? `/dashboard/reports/${latestOpenFindingReport.id}` : '/dashboard/reports'}>
+                Açık aksiyonlu raporu incele <ArrowRight size={14} />
               </Link>
             ) : null}
           </div>
+        </article>
+
+        <article className="dashboard-latest-card">
+          <span className="dashboard-redesign-label">SON RAPOR</span>
+          {latestReport ? (
+            <>
+              <h2 title={latestReport.title}>{latestReport.title}</h2>
+              <p>
+                <FileText size={14} />
+                {new Date(latestReport.created_at).toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul' })} · {latestFindingCount} bulgu
+              </p>
+              <Link href={`/dashboard/reports/${latestReport.id}`}>
+                {latestOpenCount ? `${latestOpenCount} açık aksiyonu incele` : 'Raporu görüntüle'}
+                <ArrowRight size={14} />
+              </Link>
+            </>
+          ) : (
+            <>
+              <h2>İlk raporunu hazırla</h2>
+              <p><FolderOpen size={14} /> Oluşturduğun saha raporları burada görünecek.</p>
+              <Link href="/dashboard/isg-denetim">Denetime başla <ArrowRight size={14} /></Link>
+            </>
+          )}
         </article>
       </section>
 
@@ -201,16 +219,16 @@ export default function DashboardPage() {
             {recentReports.slice(0, 3).map((report) => {
               const reportOpenCount = report.isg_data?.findings?.filter((finding) => finding.status === 'open').length ?? 0
               return (
-                <Link href="/dashboard/reports" className="dashboard-redesign-report" key={report.id}>
+                <Link href={`/dashboard/reports/${report.id}`} className="dashboard-redesign-report" key={report.id}>
                   <span className="dashboard-redesign-report-icon"><FileText size={17} /></span>
                   <span>
                     <strong>{report.title}</strong>
-                    <small>{report.type.toLocaleUpperCase('tr-TR')} · {new Date(report.created_at).toLocaleDateString('tr-TR')}</small>
+                    <small>{report.type.toLocaleUpperCase('tr-TR')} · {new Date(report.created_at).toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul' })}</small>
                   </span>
                   {reportOpenCount > 0 ? (
                     <b>{reportOpenCount} açık</b>
                   ) : (
-                    <i><CheckCircle2 size={15} /> Hazır</i>
+                    <i><CheckCircle2 size={15} /> Aksiyon yok</i>
                   )}
                   <ArrowRight size={15} />
                 </Link>

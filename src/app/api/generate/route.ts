@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGeminiModel } from '@/lib/gemini'
 import { createClient } from '@/lib/supabase-server'
-import { PlanType, PLAN_LIMITS } from '@/lib/constants'
+import { DAILY_AI_QUOTAS, PlanType, PLAN_LIMITS } from '@/lib/constants'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { decryptSecret } from '@/lib/secrets'
+import { isValidUuid } from '@/lib/security'
+
+const MAX_GENERATE_TEXT_LENGTH = 20000
 
 export async function POST(req: NextRequest) {
   try {
@@ -11,14 +14,18 @@ export async function POST(req: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser()
 
     if (!user) {
-        return NextResponse.json(
-            { error: 'Oturum açmanız gerekiyor.' },
-            { status: 401 }
-        )
+      return NextResponse.json(
+        { error: 'Oturum açmanız gerekiyor.' },
+        { status: 401 }
+      )
     }
 
     // Kullanıcının profilini, API Key'ini ve Plan bilgisini çek
-    const { data: profile } = await supabase.from('profiles').select('*').eq('id', user.id).single()
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('plan, gemini_api_key')
+      .eq('id', user.id)
+      .single()
     const userPlan = (profile?.plan && profile.plan in PLAN_LIMITS) ? (profile.plan as PlanType) : 'free'
     const planConfig = PLAN_LIMITS[userPlan] || PLAN_LIMITS.free
 
@@ -40,32 +47,59 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const { text, reportType, templateId } = await req.json()
+    let body: { text?: unknown; reportType?: unknown; templateId?: unknown }
+    try {
+      body = await req.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Geçersiz istek gövdesi.' },
+        { status: 400 }
+      )
+    }
 
-    if (!text) {
+    const rawText = typeof body.text === 'string' ? body.text.trim() : ''
+    const reportType = typeof body.reportType === 'string' ? body.reportType : 'genel'
+    const templateId = typeof body.templateId === 'string' ? body.templateId.trim() : ''
+
+    if (!rawText) {
       return NextResponse.json(
         { error: 'Metin içeriği zorunludur.' },
         { status: 400 }
       )
     }
 
-    let systemPrompt = ""
+    if (rawText.length > MAX_GENERATE_TEXT_LENGTH) {
+      return NextResponse.json(
+        { error: `Metin içeriği en fazla ${MAX_GENERATE_TEXT_LENGTH} karakter olabilir.` },
+        { status: 400 }
+      )
+    }
+
+    let systemPrompt = ''
 
     if (templateId) {
-        // Özel Şablon Kullanımı
-        const { data: template, error } = await supabase
-            .from('templates')
-            .select('system_prompt')
-            .eq('id', templateId)
-            .single()
+      if (!isValidUuid(templateId)) {
+        return NextResponse.json(
+          { error: 'Geçersiz şablon kimliği.' },
+          { status: 400 }
+        )
+      }
 
-        if (error || !template) {
-            return NextResponse.json(
-                { error: 'Seçilen şablon bulunamadı.' },
-                { status: 404 }
-            )
-        }
-        systemPrompt = template.system_prompt
+      // Özel Şablon Kullanımı
+      const { data: template, error } = await supabase
+        .from('templates')
+        .select('system_prompt')
+        .eq('id', templateId)
+        .eq('user_id', user.id)
+        .single()
+
+      if (error || !template) {
+        return NextResponse.json(
+          { error: 'Seçilen şablon bulunamadı.' },
+          { status: 404 }
+        )
+      }
+      systemPrompt = template.system_prompt
     } else {
         // Standart Rapor Türleri
         switch (reportType) {
@@ -140,8 +174,19 @@ VERİ:
         }
     }
 
+    if (!userApiKey) {
+      const dailyQuota = DAILY_AI_QUOTAS[userPlan] || DAILY_AI_QUOTAS.free
+      const dailyLimiter = await checkRateLimit(`ai-daily:${user.id}`, dailyQuota, 24 * 60 * 60 * 1000)
+      if (!dailyLimiter.success) {
+        return NextResponse.json(
+          { error: 'Günlük ücretsiz AI kullanım limitinize ulaştınız. Ayarlar sayfasından kendi Gemini API anahtarınızı ekleyerek devam edebilirsiniz.' },
+          { status: 429 }
+        )
+      }
+    }
+
     const model = getGeminiModel(userApiKey)
-    const result = await model.generateContent(systemPrompt + text)
+    const result = await model.generateContent(`${systemPrompt}\n${rawText}`)
     const response = await result.response
     const generatedText = response.text()
 
@@ -149,7 +194,7 @@ VERİ:
   } catch (error) {
     console.error('AI Generation Error:', error)
     return NextResponse.json(
-      { error: 'Rapor oluşturulurken bir hata oluştu: ' + (error as Error).message },
+      { error: 'Rapor oluşturulurken bir hata oluştu. Lütfen biraz sonra tekrar deneyin.' },
       { status: 500 }
     )
   }

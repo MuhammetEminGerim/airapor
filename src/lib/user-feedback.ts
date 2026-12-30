@@ -13,7 +13,7 @@ export function getReadableErrorMessage(
 
   const message = rawMessage.toLowerCase()
 
-  if (message.includes('failed to fetch') || message.includes('network')) {
+  if (message.includes('failed to fetch') || message.includes('fetch failed') || message.includes('network')) {
     return 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.'
   }
 

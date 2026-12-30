@@ -30,7 +30,7 @@ export default function SiteNav({ variant }: { variant?: NavbarVariant }) {
       </nav>
       <div className="lpv-nav-actions">
         <Link className="lpv-login" href="/login">Giriş yap</Link>
-        <Link className="lpv-button lpv-button-small" href="/login?tab=register">Ücretsiz beta <ArrowRight size={15} /></Link>
+        <Link className="lpv-button lpv-button-small lpv-nav-beta" href="/login?tab=register">Ücretsiz beta <ArrowRight size={15} /></Link>
       </div>
     </header>
   )

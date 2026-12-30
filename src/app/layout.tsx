@@ -1,24 +1,16 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Newsreader } from "next/font/google";
+import localFont from "next/font/local";
 import { Toaster } from 'sonner';
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 import "./landing-preview.css";
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: [
+    { path: "../../public/fonts/Roboto-Regular.ttf", weight: "400" },
+    { path: "../../public/fonts/Roboto-Bold.ttf", weight: "700" },
+  ],
   variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
-const newsreader = Newsreader({
-  variable: "--font-editorial",
-  subsets: ["latin"],
-  style: ["normal", "italic"],
   display: "swap",
 });
 
@@ -35,7 +27,7 @@ export default function RootLayout({
   return (
     <html lang="tr" suppressHydrationWarning>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} antialiased`}
+        className={`${geistSans.variable} antialiased`}
         suppressHydrationWarning
       >
         <ThemeProvider

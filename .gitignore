@@ -46,6 +46,7 @@ next-env.d.ts
 boktanisgai/
 tmp/
 *.jpg
+!public/inspection/iskele-kenar-koruma.jpg
 dogru_rapor_icerigi.txt
 .maestro/
 .manager/

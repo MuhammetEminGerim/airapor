@@ -2,20 +2,30 @@ import jsPDF from 'jspdf'
 import type { ISGReportData } from '@/types/isg'
 import { DEFAULT_ISG_DISCLAIMER } from '@/types/isg'
 
+const PDF_COLORS = {
+  ink: [35, 43, 35] as const,
+  green: [48, 70, 55] as const,
+  mutedGreen: [94, 108, 94] as const,
+  paper: [250, 248, 241] as const,
+  softGreen: [237, 241, 233] as const,
+  line: [215, 216, 204] as const,
+  yellow: [238, 195, 41] as const,
+}
+
 // Helper to resize and compress photos in browser before embedding in jsPDF
 async function compressImageForPdf(
   dataUri: string,
   maxDimension = 1000,
   quality = 0.75
-): Promise<{ data: string; format: 'JPEG' | 'PNG' }> {
+): Promise<{ data: string; format: 'JPEG' | 'PNG'; width: number; height: number }> {
   if (typeof window === 'undefined') {
     const isPng = dataUri.startsWith('data:image/png')
-    return { data: dataUri, format: isPng ? 'PNG' : 'JPEG' }
+    return { data: dataUri, format: isPng ? 'PNG' : 'JPEG', width: 0, height: 0 }
   }
 
   // Keep small PNG logos intact without lossy compression
   if (dataUri.startsWith('data:image/png') && dataUri.length < 50000) {
-    return { data: dataUri, format: 'PNG' }
+    return { data: dataUri, format: 'PNG', width: 0, height: 0 }
   }
 
   return new Promise((resolve) => {
@@ -41,26 +51,26 @@ async function compressImageForPdf(
         canvas.height = height
         const ctx = canvas.getContext('2d')
         if (!ctx) {
-          resolve({ data: dataUri, format: dataUri.startsWith('data:image/png') ? 'PNG' : 'JPEG' })
+          resolve({ data: dataUri, format: dataUri.startsWith('data:image/png') ? 'PNG' : 'JPEG', width, height })
           return
         }
 
         ctx.drawImage(img, 0, 0, width, height)
         const compressedDataUri = canvas.toDataURL('image/jpeg', quality)
-        resolve({ data: compressedDataUri, format: 'JPEG' })
+        resolve({ data: compressedDataUri, format: 'JPEG', width, height })
       } catch {
-        resolve({ data: dataUri, format: dataUri.startsWith('data:image/png') ? 'PNG' : 'JPEG' })
+        resolve({ data: dataUri, format: dataUri.startsWith('data:image/png') ? 'PNG' : 'JPEG', width: img.width, height: img.height })
       }
     }
     img.onerror = () => {
-      resolve({ data: dataUri, format: dataUri.startsWith('data:image/png') ? 'PNG' : 'JPEG' })
+      resolve({ data: dataUri, format: dataUri.startsWith('data:image/png') ? 'PNG' : 'JPEG', width: 0, height: 0 })
     }
     img.src = dataUri
   })
 }
 
 // Helper to safely convert image URL or data URI to optimized base64 for jsPDF
-async function getBase64Image(url?: string): Promise<{ data: string; format: 'JPEG' | 'PNG' } | null> {
+async function getBase64Image(url?: string): Promise<{ data: string; format: 'JPEG' | 'PNG'; width: number; height: number } | null> {
   if (!url) return null
   try {
     let dataUri = url
@@ -150,7 +160,9 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
   // Header drawing function
   const drawPageHeader = (isFirstPage: boolean) => {
     if (isFirstPage) {
-      const headerHeight = 22
+      const headerHeight = 24
+      doc.setFillColor(...PDF_COLORS.yellow)
+      doc.rect(pageWidth / 2 - 12, margin + 20, 24, 1.2, 'F')
       // Company Logo (Left)
       if (companyLogo) {
         try {
@@ -172,27 +184,27 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
       // Title (Center)
       doc.setFont('Roboto', 'bold')
       doc.setFontSize(7.5)
-      doc.setTextColor(100, 116, 139) // Slate-500
+      doc.setTextColor(...PDF_COLORS.mutedGreen)
       doc.text('T.C. ÇALIŞMA VE SOSYAL GÜVENLİK MEVZUATI UYARINCA', pageWidth / 2, margin + 4, { align: 'center' })
 
       doc.setFont('Roboto', 'bold')
       doc.setFontSize(12.5)
-      doc.setTextColor(15, 23, 42) // Slate-900
-      doc.text('İŞ SAĞLIĞI VE GÜVENLİĞİ SAHA DENETİM RAPORU', pageWidth / 2, margin + 10.5, { align: 'center' })
+      doc.setTextColor(...PDF_COLORS.green)
+      doc.text('İŞ SAĞLIĞI VE GÜVENLİĞİ SAHA DENETİM RAPORU', pageWidth / 2, margin + 11, { align: 'center' })
 
       doc.setFont('Roboto', 'normal')
       doc.setFontSize(8)
-      doc.setTextColor(71, 85, 105)
+      doc.setTextColor(...PDF_COLORS.mutedGreen)
       doc.text(
         `Rapor No: ${report.reportNumber}   •   Denetim Tarihi: ${report.projectInfo.inspectionDate}`,
         pageWidth / 2,
-        margin + 16.5,
+        margin + 17.5,
         { align: 'center' }
       )
 
       // Divider Line
-      doc.setDrawColor(203, 213, 225) // Slate-300
-      doc.setLineWidth(0.4)
+      doc.setDrawColor(...PDF_COLORS.line)
+      doc.setLineWidth(0.35)
       doc.line(margin, margin + headerHeight, pageWidth - margin, margin + headerHeight)
 
       currentY = margin + headerHeight + 4
@@ -208,7 +220,7 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
       )
       doc.setFont('Roboto', 'normal')
       doc.text(`Tarih: ${report.projectInfo.inspectionDate}`, pageWidth - margin, margin + 1, { align: 'right' })
-      doc.setDrawColor(226, 232, 240)
+      doc.setDrawColor(...PDF_COLORS.line)
       doc.setLineWidth(0.3)
       doc.line(margin, margin + 4, pageWidth - margin, margin + 4)
       currentY = margin + 9
@@ -224,12 +236,22 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
   const drawMetadataTable = () => {
     const tableY = currentY
     const rowHeight = 6.2
-    const totalHeight = rowHeight * 4 + 2
+    const bandHeight = 6
+    const totalHeight = bandHeight + rowHeight * 4 + 2
 
     // Background container
-    doc.setFillColor(248, 250, 252) // Slate-50
-    doc.setDrawColor(203, 213, 225) // Slate-300
+    doc.setFillColor(...PDF_COLORS.paper)
+    doc.setDrawColor(...PDF_COLORS.line)
     doc.roundedRect(margin, tableY, printableWidth, totalHeight, 1.5, 1.5, 'FD')
+
+    doc.setFillColor(...PDF_COLORS.softGreen)
+    doc.roundedRect(margin, tableY, printableWidth, bandHeight, 1.5, 1.5, 'F')
+    doc.setFillColor(...PDF_COLORS.green)
+    doc.rect(margin, tableY, 2, bandHeight, 'F')
+    doc.setFont('Roboto', 'bold')
+    doc.setFontSize(7)
+    doc.setTextColor(...PDF_COLORS.green)
+    doc.text('DENETİM ÖZETİ', margin + 4, tableY + 4)
 
     doc.setFontSize(8)
 
@@ -248,24 +270,24 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
       lbl2: string,
       val2: string | undefined
     ) => {
-      const y = tableY + yOffset
+      const y = tableY + bandHeight + yOffset
       // Left Col
       doc.setFont('Roboto', 'bold')
-      doc.setTextColor(71, 85, 105) // Slate-600
+      doc.setTextColor(...PDF_COLORS.mutedGreen)
       doc.text(lbl1, col1LabelX, y)
 
       doc.setFont('Roboto', 'normal')
-      doc.setTextColor(15, 23, 42) // Slate-900
+      doc.setTextColor(...PDF_COLORS.ink)
       const lines1 = doc.splitTextToSize(val1 || '-', col1MaxW)
       doc.text(lines1[0] || '-', col1ValX, y)
 
       // Right Col
       doc.setFont('Roboto', 'bold')
-      doc.setTextColor(71, 85, 105)
+      doc.setTextColor(...PDF_COLORS.mutedGreen)
       doc.text(lbl2, col2LabelX, y)
 
       doc.setFont('Roboto', 'normal')
-      doc.setTextColor(15, 23, 42)
+      doc.setTextColor(...PDF_COLORS.ink)
       const lines2 = doc.splitTextToSize(val2 || '-', col2MaxW)
       doc.text(lines2[0] || '-', col2ValX, y)
     }
@@ -311,12 +333,14 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
 
   // Section title for findings
   doc.setFont('Roboto', 'bold')
-  doc.setFontSize(9.5)
-  doc.setTextColor(15, 23, 42)
-  doc.text(`SAHA TESPİTLERİ VE UYGUNSUZLUK LİSTESİ (${report.findings.length} Bulgu)`, margin, currentY)
+  doc.setFontSize(10)
+  doc.setTextColor(...PDF_COLORS.green)
+  doc.setFillColor(...PDF_COLORS.yellow)
+  doc.roundedRect(margin, currentY - 3.1, 2, 5, 0.7, 0.7, 'F')
+  doc.text(`SAHA TESPİTLERİ VE UYGUNSUZLUK LİSTESİ (${report.findings.length} Bulgu)`, margin + 4, currentY)
 
-  doc.setDrawColor(226, 232, 240)
-  doc.setLineWidth(0.3)
+  doc.setDrawColor(...PDF_COLORS.line)
+  doc.setLineWidth(0.35)
   doc.line(margin, currentY + 2, pageWidth - margin, currentY + 2)
   currentY += 5.5
 
@@ -329,6 +353,7 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
 
     const photoWidth = 40
     const photoHeight = 30
+    const imageRatio = photo?.width && photo.height ? photo.width / photo.height : 4 / 3
     const contentX = photo ? margin + photoWidth + 6 : margin + 5
     const contentWidth = printableWidth - (photo ? photoWidth + 9 : 10)
 
@@ -357,8 +382,8 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
     const cardY = currentY
 
     // Card background
-    doc.setFillColor(255, 255, 255)
-    doc.setDrawColor(203, 213, 225) // Slate-300
+    doc.setFillColor(...PDF_COLORS.paper)
+    doc.setDrawColor(...PDF_COLORS.line)
     doc.roundedRect(margin, cardY, printableWidth, cardHeight, 1.5, 1.5, 'FD')
 
     // Risk indicator stripe on left edge (3mm wide)
@@ -367,17 +392,38 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
     } else if (finding.riskLevel === 'medium') {
       doc.setFillColor(217, 119, 6) // Amber-600
     } else {
-      doc.setFillColor(5, 150, 105) // Emerald-600
+      doc.setFillColor(...PDF_COLORS.green)
     }
     doc.rect(margin, cardY, 2.5, cardHeight, 'F')
 
     // Photo insertion with frame
     if (photo) {
       try {
-        doc.addImage(photo.data, photo.format, margin + 4, cardY + 3, photoWidth, photoHeight)
-        doc.setDrawColor(226, 232, 240)
+        const fittedHeightForCard = Math.min(photoHeight, photoWidth / imageRatio)
+        const fittedWidthForCard = Math.min(photoWidth, photoHeight * imageRatio)
+        const renderedX = margin + 4 + (photoWidth - fittedWidthForCard) / 2
+        const renderedY = cardY + 3 + (photoHeight - fittedHeightForCard) / 2
+        doc.addImage(photo.data, photo.format, renderedX, renderedY, fittedWidthForCard, fittedHeightForCard)
+        doc.setDrawColor(...PDF_COLORS.line)
         doc.setLineWidth(0.2)
-        doc.rect(margin + 4, cardY + 3, photoWidth, photoHeight, 'D')
+        doc.rect(renderedX, renderedY, fittedWidthForCard, fittedHeightForCard, 'D')
+        if (finding.photoAnnotation) {
+          const annotation = finding.photoAnnotation
+          doc.setDrawColor(224, 61, 47)
+          doc.setLineWidth(1)
+          doc.rect(
+            renderedX + annotation.x * fittedWidthForCard,
+            renderedY + annotation.y * fittedHeightForCard,
+            annotation.width * fittedWidthForCard,
+            annotation.height * fittedHeightForCard,
+          )
+          doc.setFillColor(224, 61, 47)
+          doc.rect(renderedX + annotation.x * fittedWidthForCard, renderedY + annotation.y * fittedHeightForCard, 7, 3.5, 'F')
+          doc.setFontSize(5.5)
+          doc.setFont('Roboto', 'bold')
+          doc.setTextColor(255, 255, 255)
+          doc.text(`${i + 1}`, renderedX + annotation.x * fittedWidthForCard + 3.5, renderedY + annotation.y * fittedHeightForCard + 2.5, { align: 'center' })
+        }
       } catch {
         doc.setFillColor(241, 245, 249)
         doc.rect(margin + 4, cardY + 3, photoWidth, photoHeight, 'F')
@@ -391,7 +437,7 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
     let yCursor = cardY + 4.8
     doc.setFontSize(8.5)
     doc.setFont('Roboto', 'bold')
-    doc.setTextColor(15, 23, 42)
+    doc.setTextColor(...PDF_COLORS.ink)
     doc.text(
       `Bulgu #${i + 1}   •   Konum: ${finding.location || 'Saha Genel'}`,
       contentX,
@@ -449,7 +495,7 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
 
     // Inner Card Footer (Responsible, Deadline, Status)
     const footerY = cardY + cardHeight - 2.5
-    doc.setDrawColor(241, 245, 249) // Slate-100
+    doc.setDrawColor(...PDF_COLORS.line)
     doc.setLineWidth(0.3)
     doc.line(contentX, cardY + cardHeight - 6.5, pageWidth - margin - 3, cardY + cardHeight - 6.5)
 
@@ -500,13 +546,13 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
   const boxY = currentY + 1
 
   // Left Signature Box (İSG Uzmanı)
-  doc.setDrawColor(203, 213, 225)
-  doc.setFillColor(250, 250, 250)
+  doc.setDrawColor(...PDF_COLORS.line)
+  doc.setFillColor(...PDF_COLORS.paper)
   doc.roundedRect(margin, boxY, boxWidth, boxHeight, 1.5, 1.5, 'FD')
 
   doc.setFontSize(8)
   doc.setFont('Roboto', 'bold')
-  doc.setTextColor(15, 23, 42)
+  doc.setTextColor(...PDF_COLORS.green)
   doc.text('TESPİT VE TEBLİĞ EDEN (İSG UZMANI)', margin + boxWidth / 2, boxY + 5, { align: 'center' })
 
   doc.setFontSize(8)
@@ -525,13 +571,13 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
 
   // Right Signature Box (İşveren Vekili)
   const rightBoxX = margin + boxWidth + 6
-  doc.setDrawColor(203, 213, 225)
-  doc.setFillColor(250, 250, 250)
+  doc.setDrawColor(...PDF_COLORS.line)
+  doc.setFillColor(...PDF_COLORS.paper)
   doc.roundedRect(rightBoxX, boxY, boxWidth, boxHeight, 1.5, 1.5, 'FD')
 
   doc.setFontSize(8)
   doc.setFont('Roboto', 'bold')
-  doc.setTextColor(15, 23, 42)
+  doc.setTextColor(...PDF_COLORS.green)
   doc.text('TEBELLÜĞ EDEN (İŞVEREN / VEKİLİ)', rightBoxX + boxWidth / 2, boxY + 5, { align: 'center' })
 
   doc.setFontSize(8)
@@ -562,11 +608,86 @@ export async function generateISGReportPDF(report: ISGReportData): Promise<jsPDF
   const totalPages = doc.getNumberOfPages()
   for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
     doc.setPage(pageNum)
+    doc.setDrawColor(...PDF_COLORS.line)
+    doc.setLineWidth(0.25)
+    doc.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11)
     doc.setFont('Roboto', 'normal')
     doc.setFontSize(7.5)
-    doc.setTextColor(148, 163, 184)
+    doc.setTextColor(...PDF_COLORS.mutedGreen)
     doc.text(`Sayfa ${pageNum} / ${totalPages}`, pageWidth - margin, pageHeight - 6, { align: 'right' })
-    doc.text('İSG Saha Asistanı ile hazırlanmıştır.', margin, pageHeight - 6)
+    doc.setFont('Roboto', 'bold')
+    doc.setTextColor(...PDF_COLORS.green)
+    doc.text('İSG SAHA ASİSTANI', margin, pageHeight - 6)
+  }
+
+  return doc
+}
+
+export function sanitizePdfFilename(name?: string | null, fallback = 'ISG_Raporu'): string {
+  const cleaned = (name || '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/[^a-zA-Z0-9çÇğĞıİöÖşŞüÜâÂîÎûÛ_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 96)
+
+  return cleaned || fallback
+}
+
+export async function generateTextReportPDF(report: {
+  title: string
+  type: string
+  content: string
+  created_at: string
+}): Promise<jsPDF> {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  })
+
+  const hasFont = await loadTurkishFont(doc)
+  const fontFamily = hasFont ? 'Roboto' : 'helvetica'
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const pageHeight = doc.internal.pageSize.getHeight()
+  const margin = 15
+  const printableWidth = pageWidth - margin * 2
+
+  doc.setFont(fontFamily, 'bold')
+  doc.setFontSize(16)
+  doc.setTextColor(...PDF_COLORS.ink)
+  const titleLines = doc.splitTextToSize(report.title || 'Rapor', printableWidth)
+  doc.text(titleLines, margin, 20)
+
+  let y = 20 + titleLines.length * 7 + 2
+  doc.setFont(fontFamily, 'normal')
+  doc.setFontSize(9.5)
+  doc.setTextColor(...PDF_COLORS.mutedGreen)
+  const dateLabel = new Date(report.created_at).toLocaleDateString('tr-TR')
+  doc.text(`Tarih: ${dateLabel}   |   Tür: ${(report.type || 'genel').toUpperCase()}`, margin, y)
+
+  y += 5
+  doc.setDrawColor(...PDF_COLORS.line)
+  doc.setLineWidth(0.3)
+  doc.line(margin, y, pageWidth - margin, y)
+  y += 8
+
+  doc.setFont(fontFamily, 'normal')
+  doc.setFontSize(11)
+  doc.setTextColor(...PDF_COLORS.ink)
+
+  const splitText = doc.splitTextToSize(report.content || '', printableWidth)
+  const lineHeight = 6
+  const lines = Array.isArray(splitText) ? splitText : [String(splitText)]
+
+  for (const line of lines) {
+    if (y + lineHeight > pageHeight - 16) {
+      doc.addPage()
+      y = 20
+    }
+    doc.text(line, margin, y)
+    y += lineHeight
   }
 
   return doc

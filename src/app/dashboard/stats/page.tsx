@@ -179,6 +179,12 @@ export default function StatsPage() {
     let closed = 0
     let overdue = 0
     let totalFindings = 0
+    const riskCounts = { high: 0, medium: 0, low: 0 }
+    const todayKey = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, '0'),
+      String(now.getDate()).padStart(2, '0'),
+    ].join('-')
 
     for (const row of rows) {
       const created = new Date(row.created_at)
@@ -201,9 +207,13 @@ export default function StatsPage() {
       }
 
       for (const finding of rowFindings) {
+        if (finding.riskLevel in riskCounts) {
+          riskCounts[finding.riskLevel] += 1
+        }
         if (finding.status === 'open') {
           open += 1
-          if (finding.deadline && new Date(finding.deadline) < now) overdue += 1
+          const deadlineKey = finding.deadline?.slice(0, 10)
+          if (deadlineKey && deadlineKey < todayKey) overdue += 1
         } else {
           closed += 1
         }
@@ -213,8 +223,6 @@ export default function StatsPage() {
     const reportsTrend =
       reportsPrevMonth > 0
         ? Math.round(((reportsThisMonth - reportsPrevMonth) / reportsPrevMonth) * 100)
-        : reportsThisMonth > 0
-        ? 100
         : undefined
 
     return {
@@ -223,6 +231,7 @@ export default function StatsPage() {
       openFindings: open,
       closedFindings: closed,
       overdue,
+      riskCounts,
       reportsThisMonth,
       reportsPrevMonth,
       reportsTrend,
@@ -417,6 +426,91 @@ export default function StatsPage() {
           </div>
         )}
       </article>
+
+      <section className="stats-insights-grid" aria-label="Bulgu ve aksiyon özeti">
+        <article className="stats-panel stats-insight-panel">
+          <header className="stats-panel-head">
+            <div>
+              <span className="stats-panel-kicker">TÜM RAPORLAR</span>
+              <h2>Risk dağılımı</h2>
+              <p className="stats-panel-insight">Toplam {stats.totalFindings} bulgunun risk seviyesi.</p>
+            </div>
+          </header>
+
+          <div className="stats-risk-list">
+            {([
+              { key: 'high', label: 'Yüksek risk', tone: 'high' },
+              { key: 'medium', label: 'Orta risk', tone: 'medium' },
+              { key: 'low', label: 'Düşük risk', tone: 'low' },
+            ] as const).map(({ key, label, tone }) => {
+              const count = stats.riskCounts[key]
+              const percent = stats.totalFindings ? Math.round((count / stats.totalFindings) * 100) : 0
+              return (
+                <div className="stats-risk-row" key={key}>
+                  <div className="stats-risk-label">
+                    <span className={`stats-risk-dot is-${tone}`} />
+                    <span>{label}</span>
+                    <strong>{count}</strong>
+                  </div>
+                  <div
+                    className="stats-risk-track"
+                    role="progressbar"
+                    aria-label={label}
+                    aria-valuemin={0}
+                    aria-valuemax={stats.totalFindings || 1}
+                    aria-valuenow={count}
+                  >
+                    <span className={`stats-risk-fill is-${tone}`} style={{ width: `${percent}%` }} />
+                  </div>
+                </div>
+              )
+            })}
+            {stats.totalFindings === 0 ? (
+              <p className="stats-risk-empty">Henüz raporlarda bulgu kaydı yok.</p>
+            ) : null}
+          </div>
+        </article>
+
+        <article className="stats-panel stats-insight-panel">
+          <header className="stats-panel-head">
+            <div>
+              <span className="stats-panel-kicker">DÜZELTİCİ FAALİYETLER</span>
+              <h2>Aksiyon takibi</h2>
+              <p className="stats-panel-insight">
+                {stats.totalFindings > 0
+                  ? `%${Math.round((stats.closedFindings / stats.totalFindings) * 100)} bulgu kapatıldı.`
+                  : 'Bulgu eklendikçe takip özeti burada görünür.'}
+              </p>
+            </div>
+          </header>
+
+          <div className="stats-action-summary">
+            <div className="stats-action-stat">
+              <span>Açık</span>
+              <strong>{stats.openFindings}</strong>
+            </div>
+            <div className="stats-action-stat is-closed">
+              <span>Kapatıldı</span>
+              <strong>{stats.closedFindings}</strong>
+            </div>
+            <div className={`stats-action-stat ${stats.overdue > 0 ? 'is-overdue' : 'is-closed'}`}>
+              <span>Gecikmiş</span>
+              <strong>{stats.overdue}</strong>
+            </div>
+          </div>
+
+          <div className="stats-closure-track" aria-hidden="true">
+            <span style={{ width: `${stats.totalFindings ? Math.round((stats.closedFindings / stats.totalFindings) * 100) : 0}%` }} />
+          </div>
+          <p className="stats-closure-note">
+            {stats.overdue > 0
+              ? `${stats.overdue} aksiyonun termin tarihi geçti.`
+              : stats.openFindings > 0
+              ? 'Açık aksiyonların termin tarihlerini takip edin.'
+              : 'Bekleyen açık aksiyon yok.'}
+          </p>
+        </article>
+      </section>
     </div>
   )
 }

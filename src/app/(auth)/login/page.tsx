@@ -1,8 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,15 +20,24 @@ type FormErrors = {
   password?: string
 }
 
-export default function LoginPage() {
+function LoginPageContent() {
+  const [isHydrated, setIsHydrated] = useState(false)
   const [authLoading, setAuthLoading] = useState(false)
   const [oauthLoading, setOauthLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [formErrors, setFormErrors] = useState<FormErrors>({})
-  const router = useRouter()
+  const [showForgot, setShowForgot] = useState(false)
+  const [forgotEmail, setForgotEmail] = useState('')
+  const [forgotLoading, setForgotLoading] = useState(false)
+  const [forgotSent, setForgotSent] = useState(false)
   const searchParams = useSearchParams()
   const defaultTab = searchParams.get('tab') === 'register' ? 'register' : 'login'
+  const authRedirectIssue = searchParams.get('auth') === 'session'
+
+  useEffect(() => {
+    setIsHydrated(true)
+  }, [])
 
   const validateForm = (email: string, password: string, mode: AuthMode): FormErrors => {
     const nextErrors: FormErrors = {}
@@ -46,6 +55,28 @@ export default function LoginPage() {
     }
 
     return nextErrors
+  }
+
+  const handleForgotPassword = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!isValidEmail(forgotEmail)) {
+      setError('Geçerli bir e-posta adresi girin.')
+      return
+    }
+
+    setForgotLoading(true)
+    setError(null)
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(forgotEmail.trim(), {
+        redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      })
+      if (resetError) throw resetError
+      setForgotSent(true)
+    } catch (err) {
+      setError(getReadableErrorMessage(err, 'Sıfırlama bağlantısı gönderilemedi.'))
+    } finally {
+      setForgotLoading(false)
+    }
   }
 
   const handleGoogleLogin = async () => {
@@ -91,11 +122,19 @@ export default function LoginPage() {
 
     try {
       if (type === 'login') {
-        const { error: signInError } = await supabase.auth.signInWithPassword({ email, password })
-        if (signInError) throw signInError
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        })
+        const result = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null
 
-        router.push('/dashboard')
-        router.refresh()
+        if (!response.ok) {
+          throw new Error(result?.error || 'Giriş yapılamadı. Lütfen tekrar deneyin.')
+        }
+        if (!result?.ok) throw new Error('Oturum açılamadı. Lütfen tekrar deneyin.')
+
+        window.location.assign('/dashboard')
         return
       }
 
@@ -103,9 +142,9 @@ export default function LoginPage() {
         email,
         password,
         options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
           data: {
             full_name: email.split('@')[0],
-            plan_type: 'free',
           },
         },
       })
@@ -113,12 +152,22 @@ export default function LoginPage() {
       if (signUpError) throw signUpError
 
       if (signUpData?.session) {
-        router.push('/dashboard')
-        router.refresh()
+        window.location.assign('/dashboard')
         return
       }
 
-      setSuccess('Kayıt başarılı. E-posta doğrulaması sonrası giriş yapabilirsiniz.')
+      const isRepeatedSignup =
+        Array.isArray(signUpData?.user?.identities) && signUpData.user.identities.length === 0
+
+      if (isRepeatedSignup) {
+        setError(
+          'Bu e-posta adresiyle daha önce oluşturulmuş bir hesap bulunuyor olabilir. Mevcut şifrenizle giriş yapın veya "Şifremi Unuttum" bağlantısıyla şifrenizi yenileyin.',
+        )
+        setFormErrors({})
+        return
+      }
+
+      setSuccess('Kayıt başarılı. E-posta adresinize gönderilen doğrulama bağlantısını onayladıktan sonra giriş yapabilirsiniz.')
       setFormErrors({})
     } catch (err) {
       setError(getReadableErrorMessage(err))
@@ -165,6 +214,15 @@ export default function LoginPage() {
             <p className="text-sm text-muted-foreground">Giriş yapın veya yeni bir hesap oluşturun.</p>
           </div>
 
+          {authRedirectIssue && (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>
+                Giriş isteği tamamlandı ancak sunucu oturumu doğrulayamadı. Sayfayı yenileyip tekrar deneyin.
+              </AlertDescription>
+            </Alert>
+          )}
+
           {(authLoading || oauthLoading) && (
             <StatusBanner
               state="loading"
@@ -180,7 +238,7 @@ export default function LoginPage() {
             </TabsList>
 
             <TabsContent value="login">
-              <form onSubmit={(e) => handleAuth(e, 'login')} className="grid gap-4">
+              <form method="post" noValidate onSubmit={(e) => handleAuth(e, 'login')} className="grid gap-4">
                 <div className="grid gap-2">
                   <Label htmlFor="login-email">E-posta</Label>
                   <div className="relative">
@@ -214,15 +272,55 @@ export default function LoginPage() {
                   {formErrors.password ? <p className="text-xs text-red-600">{formErrors.password}</p> : null}
                 </div>
 
-                <Button disabled={authLoading || oauthLoading}>
-                  {authLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  Giriş Yap
+                <Button type="submit" disabled={!isHydrated || authLoading || oauthLoading}>
+                  {authLoading || !isHydrated ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  {isHydrated ? 'Giriş Yap' : 'Hazırlanıyor…'}
                 </Button>
               </form>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                  onClick={() => {
+                    setShowForgot((value) => !value)
+                    setForgotSent(false)
+                    setError(null)
+                  }}
+                >
+                  {showForgot ? 'Giriş formuna dön' : 'Şifremi unuttum?'}
+                </button>
+              </div>
+
+              {showForgot && (
+                <form onSubmit={handleForgotPassword} className="grid gap-3 rounded-lg border border-border bg-muted/40 p-4">
+                  {forgotSent ? (
+                    <p className="text-xs leading-5 text-muted-foreground flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-green-500 shrink-0 mt-0.5" />
+                      Bu e-posta kayıtlıysa şifre sıfırlama bağlantısı gönderildi. E-postanıza gelen bağlantıyla
+                      yeni şifrenizi belirleyebilirsiniz.
+                    </p>
+                  ) : (
+                    <>
+                      <Input
+                        type="email"
+                        placeholder="ornek@sirket.com"
+                        value={forgotEmail}
+                        onChange={(e) => setForgotEmail(e.target.value)}
+                        autoComplete="email"
+                      />
+                      <Button type="submit" disabled={forgotLoading} size="sm">
+                        {forgotLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                        Sıfırlama bağlantısı gönder
+                      </Button>
+                    </>
+                  )}
+                </form>
+              )}
             </TabsContent>
 
             <TabsContent value="register">
-              <form onSubmit={(e) => handleAuth(e, 'register')} className="grid gap-4">
+              <form method="post" noValidate onSubmit={(e) => handleAuth(e, 'register')} className="grid gap-4">
                 <div className="grid gap-2">
                   <Label htmlFor="register-email">E-posta</Label>
                   <div className="relative">
@@ -266,9 +364,9 @@ export default function LoginPage() {
                   </div>
                 </div>
 
-                <Button disabled={authLoading || oauthLoading}>
-                  {authLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  Hesap Oluştur
+                <Button type="submit" disabled={!isHydrated || authLoading || oauthLoading}>
+                  {authLoading || !isHydrated ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  {isHydrated ? 'Hesap Oluştur' : 'Hazırlanıyor…'}
                 </Button>
               </form>
             </TabsContent>
@@ -286,7 +384,7 @@ export default function LoginPage() {
           <Button
             variant="outline"
             type="button"
-            disabled={authLoading || oauthLoading}
+            disabled={!isHydrated || authLoading || oauthLoading}
             onClick={handleGoogleLogin}
             className="w-full"
           >
@@ -310,11 +408,11 @@ export default function LoginPage() {
 
           <p className="px-8 text-center text-sm text-muted-foreground">
             Devam ederek{' '}
-            <Link href="#" className="underline underline-offset-4 hover:text-primary">
+            <Link href="/kullanim-sartlari" className="underline underline-offset-4 hover:text-primary">
               Kullanım Şartları
             </Link>{' '}
             ve{' '}
-            <Link href="#" className="underline underline-offset-4 hover:text-primary">
+            <Link href="/gizlilik-politikasi" className="underline underline-offset-4 hover:text-primary">
               Gizlilik Politikası
             </Link>{' '}
             metinlerini kabul etmiş olursunuz.
@@ -322,6 +420,20 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-background">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        </div>
+      }
+    >
+      <LoginPageContent />
+    </Suspense>
   )
 }
 

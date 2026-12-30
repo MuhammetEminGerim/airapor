@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -11,7 +11,6 @@ import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
-  HardHat,
   Upload,
   Trash2,
   Plus,
@@ -25,23 +24,23 @@ import {
   Cloud,
   Wind,
   Snowflake,
-  ShieldAlert,
   Download,
   Camera,
-  ChevronDown,
-  ChevronUp,
-  Sparkles,
-  Calendar,
-  CheckCircle2,
-  Clock,
+  ChevronRight,
   ExternalLink,
+  MapPin,
+  Eye,
 } from 'lucide-react'
-import { generateISGReportPDF } from '@/lib/isg-pdf'
+import { generateISGReportPDF, sanitizePdfFilename } from '@/lib/isg-pdf'
 import { supabase } from '@/lib/supabase'
 import { toast } from 'sonner'
 import type { ISGFinding, ISGProjectInfo, ISGReportData, ISGRiskLevel, ISGSignatures } from '@/types/isg'
 import { DEFAULT_ISG_DISCLAIMER } from '@/types/isg'
 import Link from 'next/link'
+import { InspectionPhotoAnnotation } from '@/components/features/inspection-photo-annotation'
+
+const MAX_CLIENT_PHOTO_BYTES = 10 * 1024 * 1024
+const ALLOWED_CLIENT_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp'])
 
 const WEATHER_OPTIONS = [
   { label: 'Güneşli', icon: Sun },
@@ -51,16 +50,14 @@ const WEATHER_OPTIONS = [
   { label: 'Karlı', icon: Snowflake },
 ]
 
-export default function IsgDenetimPage() {
+function IsgDenetimContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const editingReportId = searchParams.get('reportId')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const [activeTab, setActiveTab] = useState('findings')
-  const [collapsedFindings, setCollapsedFindings] = useState<Record<string, boolean>>({})
-
-  const toggleFindingCollapse = (id: string) => {
-    setCollapsedFindings((prev) => ({ ...prev, [id]: !prev[id] }))
-  }
+  const [activeFindingId, setActiveFindingId] = useState<string | null>(null)
 
   // Report metadata state
   const [reportNumber, setReportNumber] = useState('')
@@ -90,13 +87,13 @@ export default function IsgDenetimPage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [uploadQueueCount, setUploadQueueCount] = useState(0)
   const [isSaving, setIsSaving] = useState(false)
+  const [isLoadingSavedReport, setIsLoadingSavedReport] = useState(Boolean(editingReportId))
   const [isExportingPDF, setIsExportingPDF] = useState(false)
 
-  // Initialize report number and fetch user profile
+  // Load an existing report for editing, or prepare a new report from the user's profile.
   useEffect(() => {
+    let cancelled = false
     const year = new Date().getFullYear()
-    const randomSuffix = Math.floor(100 + Math.random() * 900)
-    setReportNumber(`RAPOR-${year}-${randomSuffix}`)
 
     async function loadUserProfile() {
       try {
@@ -105,16 +102,70 @@ export default function IsgDenetimPage() {
         } = await supabase.auth.getUser()
         if (!user) return
 
-        // Calculate next sequential report number for this user
-        const { count } = await supabase
-          .from('reports')
-          .select('*', { count: 'exact', head: true })
-          .eq('user_id', user.id)
+        if (editingReportId) {
+          setIsLoadingSavedReport(true)
+          const { data: report, error } = await supabase
+            .from('reports')
+            .select('id, title, report_number, isg_data')
+            .eq('id', editingReportId)
+            .eq('user_id', user.id)
+            .single()
 
-        if (count !== null && count !== undefined) {
-          const nextSeq = String(count + 1).padStart(3, '0')
-          setReportNumber(`RAPOR-${year}-${nextSeq}`)
+          if (error || !report?.isg_data) {
+            toast.error('Düzenlenecek saha raporu bulunamadı.')
+            router.replace(`/dashboard/reports/${editingReportId}`)
+            return
+          }
+          if (cancelled) return
+
+          const saved = report.isg_data as ISGReportData
+          const info = saved.projectInfo
+          setReportNumber(saved.reportNumber || report.report_number || '')
+          setProjectName(info.projectName || '')
+          setLocation(info.location || '')
+          setWeather(info.weather || 'Güneşli')
+          setWorkerCount(info.workerCount ?? '')
+          setInspectionDate(info.inspectionDate || new Date().toISOString().split('T')[0])
+          setInspectionTime(info.inspectionTime || '')
+          setCompanyName(info.companyName || '')
+          setCompanyLogoUrl(info.companyLogoUrl || '')
+          setOsgbName(info.osgbName || '')
+          setOsgbLogoUrl(info.osgbLogoUrl || '')
+          setInspectorName(info.inspectorName || saved.signatures?.inspectorName || '')
+          setInspectorTitle(info.inspectorTitle || saved.signatures?.inspectorTitle || 'İş Güvenliği Uzmanı')
+          setInspectorCertificateNo(info.inspectorCertificateNo || '')
+          setEmployerRepName(saved.signatures?.employerRepName || '')
+          setEmployerRepTitle(saved.signatures?.employerRepTitle || '')
+          setGeneralNotes(saved.generalNotes || '')
+          const savedFindings = saved.findings || []
+          setFindings(savedFindings)
+          setActiveFindingId(savedFindings[0]?.id ?? null)
+          return
         }
+
+        const randomSuffix = Math.floor(100 + Math.random() * 900)
+        setReportNumber(`RAPOR-${year}-${randomSuffix}`)
+
+        // Calculate next monotonic sequential report number for this user & year
+        const { data: existingNumbers } = await supabase
+          .from('reports')
+          .select('report_number')
+          .eq('user_id', user.id)
+          .like('report_number', `RAPOR-${year}-%`)
+
+        let maxSeq = 0
+        const seqPattern = new RegExp(`^RAPOR-${year}-(\\d+)$`)
+        for (const row of existingNumbers || []) {
+          const match = typeof row.report_number === 'string' ? row.report_number.match(seqPattern) : null
+          if (match) {
+            const parsedSeq = Number.parseInt(match[1], 10)
+            if (Number.isFinite(parsedSeq) && parsedSeq > maxSeq) {
+              maxSeq = parsedSeq
+            }
+          }
+        }
+        const nextSeq = String(maxSeq + 1).padStart(3, '0')
+        setReportNumber(`RAPOR-${year}-${nextSeq}`)
 
         const { data: profile } = await supabase
           .from('profiles')
@@ -136,53 +187,71 @@ export default function IsgDenetimPage() {
       }
     }
 
-    loadUserProfile()
-  }, [])
+    loadUserProfile().finally(() => setIsLoadingSavedReport(false))
+    return () => { cancelled = true }
+  }, [editingReportId, router])
 
   // Handle uploading and analyzing photos with Gemini Vision
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files || files.length === 0) return
 
-    const fileList = Array.from(files)
-    setIsAnalyzing(true)
-    setUploadQueueCount(fileList.length)
-
-    toast.info(`${fileList.length} adet fotoğraf yüklendi, yapay zeka mevzuat analizi başlatılıyor...`)
-
-    for (let i = 0; i < fileList.length; i++) {
-      const file = fileList[i]
-      const formData = new FormData()
-      formData.append('photo', file)
-      formData.append('projectContext', projectName || 'Genel İnşaat ve Sanayi Sahası')
-      formData.append('location', location || 'Saha Genel')
-
-      try {
-        const res = await fetch('/api/isg/analyze-photo', {
-          method: 'POST',
-          body: formData,
-        })
-
-        const data = await res.json()
-
-        if (!res.ok || data.error) {
-          throw new Error(data.error || 'Fotoğraf analiz edilemedi.')
-        }
-
-        if (data.finding) {
-          setFindings((prev) => [...prev, data.finding])
-          toast.success(`Fotoğraf #${i + 1} analiz edildi: ${data.finding.riskLevel.toUpperCase()} RİSK`)
-        }
-      } catch (err) {
-        toast.error(`Fotoğraf #${i + 1} analiz edilirken hata: ${(err as Error).message}`)
-      } finally {
-        setUploadQueueCount((prev) => Math.max(0, prev - 1))
+    const validFiles: File[] = []
+    for (const file of Array.from(files)) {
+      if (file.type && !ALLOWED_CLIENT_IMAGE_TYPES.has(file.type.toLowerCase())) {
+        toast.error(`${file.name}: Yalnızca JPEG, PNG veya WEBP fotoğrafları yüklenebilir.`)
+        continue
       }
+      if (file.size <= 0 || file.size > MAX_CLIENT_PHOTO_BYTES) {
+        toast.error(`${file.name}: Fotoğraf boyutu en fazla 10MB olabilir.`)
+        continue
+      }
+      validFiles.push(file)
     }
 
-    setIsAnalyzing(false)
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
+    if (fileInputRef.current) fileInputRef.current.value = ''
+    if (cameraInputRef.current) cameraInputRef.current.value = ''
+
+    if (validFiles.length === 0) return
+
+    setIsAnalyzing(true)
+    setUploadQueueCount(validFiles.length)
+
+    toast.info(`${validFiles.length} adet fotoğraf yüklendi, yapay zeka mevzuat analizi başlatılıyor...`)
+
+    try {
+      for (let i = 0; i < validFiles.length; i++) {
+        const file = validFiles[i]
+        const formData = new FormData()
+        formData.append('photo', file)
+        formData.append('projectContext', projectName || 'Genel İnşaat ve Sanayi Sahası')
+        formData.append('location', location || 'Saha Genel')
+
+        try {
+          const res = await fetch('/api/isg/analyze-photo', {
+            method: 'POST',
+            body: formData,
+          })
+
+          const data = await res.json()
+
+          if (!res.ok || data.error) {
+            throw new Error(data.error || 'Fotoğraf analiz edilemedi.')
+          }
+
+          if (data.finding) {
+            setFindings((prev) => [...prev, data.finding])
+            setActiveFindingId(data.finding.id)
+            toast.success(`Fotoğraf #${i + 1} analiz edildi: ${data.finding.riskLevel.toUpperCase()} RİSK`)
+          }
+        } catch (err) {
+          toast.error(`Fotoğraf #${i + 1} analiz edilirken hata: ${(err as Error).message}`)
+        } finally {
+          setUploadQueueCount((prev) => Math.max(0, prev - 1))
+        }
+      }
+    } finally {
+      setIsAnalyzing(false)
     }
   }
 
@@ -202,14 +271,11 @@ export default function IsgDenetimPage() {
       status: 'open',
     }
     setFindings((prev) => [...prev, newFinding])
+    setActiveFindingId(newFinding.id)
   }
 
   // Update a finding field
-  const handleUpdateFinding = (
-    id: string,
-    field: keyof ISGFinding,
-    value: string | ISGRiskLevel | 'open' | 'closed'
-  ) => {
+  const handleUpdateFinding = <K extends keyof ISGFinding>(id: string, field: K, value: ISGFinding[K]) => {
     setFindings((prev) =>
       prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
     )
@@ -218,6 +284,10 @@ export default function IsgDenetimPage() {
   // Delete a finding
   const handleDeleteFinding = (id: string) => {
     setFindings((prev) => prev.filter((item) => item.id !== id))
+    if (activeFindingId === id) {
+      const remaining = findings.filter((item) => item.id !== id)
+      setActiveFindingId(remaining[0]?.id ?? null)
+    }
     toast.success('Bulgu listeden kaldırıldı.')
   }
 
@@ -230,6 +300,8 @@ export default function IsgDenetimPage() {
     const closed = findings.filter((f) => f.status === 'closed').length
     return { total: findings.length, high, medium, low, open, closed }
   }, [findings])
+
+  const activeFinding = findings.find((finding) => finding.id === activeFindingId) ?? findings[0] ?? null
 
   // Build current report data object
   const buildCurrentReportData = (): ISGReportData => {
@@ -279,12 +351,12 @@ export default function IsgDenetimPage() {
     try {
       const reportData = buildCurrentReportData()
       const doc = await generateISGReportPDF(reportData)
-      const fileName = `${reportNumber || 'ISG-Rapor'}_${projectName.replace(/[^a-zA-Z0-9]/g, '_') || 'Denetim'}.pdf`
+      const fileName = `${sanitizePdfFilename(reportNumber, 'ISG-Rapor')}_${sanitizePdfFilename(projectName, 'Denetim')}.pdf`
       doc.save(fileName)
       toast.success('Resmî PDF başarıyla indirildi.', { id: toastId })
     } catch (err) {
       console.error('PDF Generation Error:', err)
-      toast.error('PDF oluşturulurken bir hata oluştu: ' + (err as Error).message, { id: toastId })
+      toast.error('PDF oluşturulurken bir hata oluştu. Lütfen tekrar deneyin.', { id: toastId })
     } finally {
       setIsExportingPDF(false)
     }
@@ -336,9 +408,7 @@ export default function IsgDenetimPage() {
         `---\n\n## Bulgular ve Uygunsuzluklar\n\n${findingsSummary}\n\n` +
         `---\n\n## Genel Değerlendirme\n${generalNotes || 'Özel bir not belirtilmedi.'}`
 
-      const { data: savedReport, error } = await supabase
-        .from('reports')
-        .insert({
+      const reportPayload = {
           user_id: user.id,
           title: `${projectName} - Saha Denetimi`,
           type: 'isg',
@@ -346,14 +416,16 @@ export default function IsgDenetimPage() {
           content: markdownContent,
           isg_data: reportData,
           status: 'completed',
-        })
-        .select()
-        .single()
+      }
+      const saveQuery = editingReportId
+        ? supabase.from('reports').update(reportPayload).eq('id', editingReportId).eq('user_id', user.id).select().single()
+        : supabase.from('reports').insert(reportPayload).select().single()
+      const { data: savedReport, error } = await saveQuery
 
       if (error) throw error
 
       toast.success('Rapor başarıyla kaydedildi!', { id: toastId })
-      router.push(`/dashboard/reports?highlight=${savedReport.id}`)
+      router.push(`/dashboard/reports/${savedReport.id}`)
     } catch (err) {
       console.error('Save Error:', err)
       toast.error('Rapor kaydedilemedi: ' + (err as Error).message, { id: toastId })
@@ -362,8 +434,12 @@ export default function IsgDenetimPage() {
     }
   }
 
+  if (isLoadingSavedReport) {
+    return <div className="field-page flex min-h-[55vh] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-emerald-800" aria-label="Saha raporu yükleniyor" /></div>
+  }
+
   return (
-    <div className="field-page flex flex-col gap-6 max-w-5xl mx-auto pb-16">
+    <div className="field-page inspection-page flex flex-col gap-6 w-full pb-16">
       {/* Hidden file inputs */}
       <input
         type="file"
@@ -383,7 +459,7 @@ export default function IsgDenetimPage() {
       />
 
       {/* Header Area */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="inspection-page-heading">
         <div>
           <div className="flex items-center gap-2">
             <p className="field-page-kicker">RESMİ SAHA DENETİMİ</p>
@@ -391,19 +467,19 @@ export default function IsgDenetimPage() {
               {reportNumber}
             </Badge>
           </div>
-          <h1 className="field-page-title text-2xl font-bold tracking-tight">Yeni Saha Raporu</h1>
+          <h1>{editingReportId ? 'Saha Raporunu Düzenle' : 'Yeni Saha Raporu'}</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Saha fotoğraflarını yükleyin; Gemini Vision mevzuat ve risk analizini otomatik tamamlasın.
+            Fotoğrafları inceleyin, riskli alanları işaretleyin ve raporunuzu tamamlayın.
           </p>
         </div>
 
         {/* Primary Action Buttons */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="inspection-page-actions">
           <Button
             variant="outline"
             onClick={handleDownloadCurrentPDF}
             disabled={isExportingPDF || isAnalyzing || findings.length === 0}
-            className="font-medium text-xs sm:text-sm h-9 gap-1.5"
+            className="font-medium text-xs sm:text-sm gap-1.5"
           >
             {isExportingPDF ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             PDF İndir
@@ -412,19 +488,17 @@ export default function IsgDenetimPage() {
           <Button
             onClick={handleSaveReport}
             disabled={isSaving || isAnalyzing}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium text-xs sm:text-sm h-9 gap-1.5 shadow-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium text-xs sm:text-sm gap-1.5 shadow-sm"
           >
             {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            Raporu Kaydet
+            {editingReportId ? 'Değişiklikleri kaydet' : 'Raporu Kaydet'}
           </Button>
         </div>
       </div>
 
       {/* Quick Project Summary Card */}
-      <Card className="border-border/60 shadow-sm bg-card">
-        <CardContent className="p-4 sm:p-5">
-          <div className="grid gap-3 sm:grid-cols-12 items-center">
-            <div className="sm:col-span-6 space-y-1">
+      <div className="inspection-quick-meta">
+            <div className="space-y-1">
               <Label htmlFor="quickProjectName" className="text-xs font-semibold text-muted-foreground">
                 Şantiye / Proje Adı <span className="text-red-500">*</span>
               </Label>
@@ -436,7 +510,7 @@ export default function IsgDenetimPage() {
                 className="font-semibold text-sm h-9"
               />
             </div>
-            <div className="sm:col-span-3 space-y-1">
+            <div className="space-y-1">
               <Label htmlFor="quickLocation" className="text-xs font-semibold text-muted-foreground">
                 Konum / İlçe
               </Label>
@@ -448,7 +522,7 @@ export default function IsgDenetimPage() {
                 className="text-xs sm:text-sm h-9"
               />
             </div>
-            <div className="sm:col-span-3 space-y-1">
+            <div className="space-y-1">
               <Label htmlFor="quickDate" className="text-xs font-semibold text-muted-foreground">
                 Denetim Tarihi
               </Label>
@@ -460,392 +534,199 @@ export default function IsgDenetimPage() {
                 className="text-xs sm:text-sm h-9"
               />
             </div>
-          </div>
-        </CardContent>
-      </Card>
+      </div>
 
       {/* Main Tabs Flow */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid w-full grid-cols-3 max-w-xl mx-auto h-11 p-1 bg-muted/60 rounded-xl">
-          <TabsTrigger value="findings" className="gap-2 font-semibold text-xs sm:text-sm">
-            <Camera className="h-4 w-4" />
-            <span>Bulgular</span>
-            {findings.length > 0 && (
-              <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-bold">
-                {findings.length}
-              </Badge>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="details" className="gap-2 font-semibold text-xs sm:text-sm">
-            <Building2 className="h-4 w-4" />
-            <span>Şantiye Künyesi</span>
-          </TabsTrigger>
-          <TabsTrigger value="signatures" className="gap-2 font-semibold text-xs sm:text-sm">
-            <FileText className="h-4 w-4" />
-            <span>İmza & Notlar</span>
-          </TabsTrigger>
+        <TabsList className="inspection-step-nav">
+          <TabsTrigger value="findings"><span className="inspection-step-number">1</span><span className="inspection-step-copy"><span className="inspection-step-full">Fotoğraflar & Bulgular</span><span className="inspection-step-short">Fotoğraflar</span><small>{findings.length ? `${findings.length} bulgu` : 'Fotoğraf yükle ve incele'}</small></span></TabsTrigger>
+          <TabsTrigger value="details"><span className="inspection-step-number">2</span><span className="inspection-step-copy"><span className="inspection-step-full">Rapor bilgileri</span><span className="inspection-step-short">Bilgiler</span><small>Şantiye ve denetim künyesi</small></span></TabsTrigger>
+          <TabsTrigger value="signatures"><span className="inspection-step-number">3</span><span className="inspection-step-copy"><span className="inspection-step-full">İmza & notlar</span><span className="inspection-step-short">İmza</span><small>Yetkililer ve değerlendirme</small></span></TabsTrigger>
+          <TabsTrigger value="review"><span className="inspection-step-number">4</span><span className="inspection-step-copy"><span className="inspection-step-full">Rapor önizleme</span><span className="inspection-step-short">Önizleme</span><small>Kaydetmeden önce kontrol edin</small></span></TabsTrigger>
         </TabsList>
 
         {/* ---------------- TAB 1: BULGULAR & FOTOĞRAFLAR ---------------- */}
         <TabsContent value="findings" className="space-y-6 mt-0">
-          {/* Upload Hero Area */}
-          <Card className="border-dashed border-2 border-primary/30 bg-primary/5 hover:bg-primary/10 transition-colors rounded-2xl shadow-sm text-center p-6 sm:p-8">
-            <div className="flex flex-col items-center justify-center gap-3 max-w-lg mx-auto">
-              <div className="h-14 w-14 rounded-full bg-primary/10 text-primary flex items-center justify-center border border-primary/20 shadow-sm">
-                {isAnalyzing ? (
-                  <Loader2 className="h-7 w-7 animate-spin" />
-                ) : (
-                  <Camera className="h-7 w-7" />
-                )}
-              </div>
-
+          <div className="inspection-upload-bar">
+            <div className="inspection-upload-copy">
+              <span className="inspection-upload-mark">{isAnalyzing ? <Loader2 size={17} className="animate-spin" /> : <Camera size={17} />}</span>
               <div>
-                <h3 className="text-base sm:text-lg font-bold text-foreground">
-                  {isAnalyzing
-                    ? `Yapay zeka analiz ediyor (${uploadQueueCount} fotoğraf kaldı)...`
-                    : 'Saha Fotoğraflarını Ekleyin'}
-                </h3>
-                <p className="text-xs sm:text-sm text-muted-foreground mt-1 leading-relaxed">
-                  Fotoğrafları yükleyin; yapay zeka tehlikeleri, 6331 sayılı kanunu ve ilgili yönetmelikleri otomatik eşleştirsin.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                <Button
-                  type="button"
-                  onClick={() => cameraInputRef.current?.click()}
-                  size="default"
-                  className="bg-primary text-primary-foreground hover:bg-primary/90 font-semibold text-xs sm:text-sm gap-2 shadow-sm"
-                  disabled={isAnalyzing}
-                >
-                  <Camera className="h-4 w-4" /> Kameradan Çek
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => fileInputRef.current?.click()}
-                  size="default"
-                  className="font-semibold text-xs sm:text-sm gap-2"
-                  disabled={isAnalyzing}
-                >
-                  <Upload className="h-4 w-4" /> Fotoğraf Seç (Çoklu)
-                </Button>
+                <strong>{isAnalyzing ? `Fotoğraflar analiz ediliyor · ${uploadQueueCount} kaldı` : 'Saha fotoğrafları'}</strong>
+                <small>Yüklenen her fotoğraf için AI bulgu ve mevzuat önerisi hazırlar; riskli alanı siz işaretleyebilirsiniz.</small>
               </div>
             </div>
-          </Card>
-
-          {/* Findings Header Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-sm sm:text-base text-foreground">
-                Saha Bulguları ({findings.length})
-              </span>
-              {findings.length > 0 && (
-                <div className="flex items-center gap-1.5">
-                  {stats.high > 0 && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 border border-red-500/20">
-                      {stats.high} Yüksek Risk
-                    </span>
-                  )}
-                  {stats.medium > 0 && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                      {stats.medium} Orta Risk
-                    </span>
-                  )}
-                  {stats.low > 0 && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
-                      {stats.low} Düşük Risk
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              {findings.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    const allCollapsed = Object.values(collapsedFindings).filter(Boolean).length === findings.length
-                    const nextState: Record<string, boolean> = {}
-                    findings.forEach((f) => {
-                      nextState[f.id] = !allCollapsed
-                    })
-                    setCollapsedFindings(nextState)
-                  }}
-                  className="text-xs text-muted-foreground hover:text-foreground h-8"
-                >
-                  {Object.values(collapsedFindings).filter(Boolean).length === findings.length
-                    ? 'Tümünü Aç'
-                    : 'Tümünü Daralt'}
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleAddManualFinding}
-                className="gap-1 font-semibold text-xs h-8"
-              >
-                <Plus className="h-3.5 w-3.5" /> Manuel Bulgu Ekle
+            <div className="inspection-upload-actions">
+              <Button type="button" variant="outline" onClick={() => cameraInputRef.current?.click()} disabled={isAnalyzing}>
+                <Camera size={15} /> Kamerayı aç
+              </Button>
+              <Button type="button" onClick={() => fileInputRef.current?.click()} disabled={isAnalyzing}>
+                <Upload size={15} /> Fotoğraf ekle
               </Button>
             </div>
           </div>
+          {isAnalyzing ? <div className="inspection-analysis-progress" role="progressbar" aria-label="Fotoğraflar analiz ediliyor"><span /></div> : null}
 
-          {/* Findings List */}
-          {findings.length === 0 ? (
-            <Card className="border-dashed p-8 text-center rounded-xl bg-muted/10">
-              <div className="flex flex-col items-center justify-center gap-2 max-w-sm mx-auto text-muted-foreground">
-                <HardHat className="h-8 w-8 text-muted-foreground/60" />
-                <p className="text-sm font-semibold text-foreground">Henüz denetim bulgusu yok</p>
-                <p className="text-xs leading-relaxed">
-                  Yukarıdaki kutudan fotoğraf çekip yükleyerek veya manuel bulgu ekleyerek başlayabilirsiniz.
-                </p>
-              </div>
-            </Card>
-          ) : (
-            <div className="space-y-3">
-              {findings.map((item, index) => {
-                const isCollapsed = Boolean(collapsedFindings[item.id])
-                const riskColor =
-                  item.riskLevel === 'high'
-                    ? 'border-l-4 border-l-red-500 bg-red-500/[0.02]'
-                    : item.riskLevel === 'medium'
-                    ? 'border-l-4 border-l-amber-500 bg-amber-500/[0.02]'
-                    : 'border-l-4 border-l-emerald-500 bg-emerald-500/[0.02]'
-
-                // COMPACT / COLLAPSED VIEW
-                if (isCollapsed) {
-                  return (
-                    <Card key={item.id} className={`shadow-sm overflow-hidden transition-all ${riskColor} p-3.5`}>
-                      <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <span className="font-bold text-xs text-muted-foreground shrink-0">#{index + 1}</span>
-                          {item.photoUrl ? (
-                            <div className="h-11 w-11 rounded-md overflow-hidden border bg-black/5 shrink-0">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={item.photoUrl} alt="Bulgu" className="object-cover w-full h-full" />
-                            </div>
-                          ) : (
-                            <div className="h-11 w-11 rounded-md border border-dashed flex items-center justify-center text-[10px] text-muted-foreground shrink-0 bg-muted/30">
-                              <HardHat className="h-5 w-5 opacity-40" />
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-xs font-bold truncate text-foreground">
-                                {item.location || 'Saha Genel'}
-                              </span>
-                              <span
-                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                                  item.riskLevel === 'high'
-                                    ? 'bg-red-500/10 text-red-600'
-                                    : item.riskLevel === 'medium'
-                                    ? 'bg-amber-500/10 text-amber-600'
-                                    : 'bg-emerald-500/10 text-emerald-600'
-                                }`}
-                              >
-                                {item.riskLevel === 'high'
-                                  ? 'YÜKSEK RİSK'
-                                  : item.riskLevel === 'medium'
-                                  ? 'ORTA RİSK'
-                                  : 'DÜŞÜK RİSK'}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">
-                                {item.status === 'open' ? '• Açık DÖF' : '• Giderildi'}
-                              </span>
-                            </div>
-                            <p className="text-xs text-muted-foreground truncate mt-0.5">
-                              {item.description || 'Açıklama girilmedi...'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => toggleFindingCollapse(item.id)}
-                            className="h-8 text-xs gap-1 font-semibold"
-                          >
-                            <ChevronDown className="h-3.5 w-3.5" /> Düzenle
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDeleteFinding(item.id)}
-                            className="h-8 w-8 text-muted-foreground hover:text-red-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    </Card>
-                  )
-                }
-
-                // EXPANDED VIEW
-                return (
-                  <Card key={item.id} className={`shadow-sm overflow-hidden transition-all ${riskColor} rounded-xl border-border/70`}>
-                    <CardHeader className="py-2.5 px-4 bg-muted/20 border-b flex flex-row items-center justify-between">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-xs text-muted-foreground">#{index + 1}</span>
-                        <Select
-                          value={item.riskLevel}
-                          onValueChange={(val: ISGRiskLevel) => handleUpdateFinding(item.id, 'riskLevel', val)}
-                        >
-                          <SelectTrigger className="h-7 text-xs w-[130px] font-semibold">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="high">🔴 Yüksek Risk</SelectItem>
-                            <SelectItem value="medium">🟡 Orta Risk</SelectItem>
-                            <SelectItem value="low">🟢 Düşük Risk</SelectItem>
-                          </SelectContent>
-                        </Select>
-
-                        <Select
-                          value={item.status}
-                          onValueChange={(val: 'open' | 'closed') => handleUpdateFinding(item.id, 'status', val)}
-                        >
-                          <SelectTrigger className="h-7 text-xs w-[110px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="open">Açık DÖF</SelectItem>
-                            <SelectItem value="closed">Giderildi</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => toggleFindingCollapse(item.id)}
-                          className="h-7 text-xs gap-1 text-muted-foreground hover:text-foreground font-medium"
-                        >
-                          <ChevronUp className="h-3.5 w-3.5" /> Daralt
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleDeleteFinding(item.id)}
-                          className="h-7 w-7 text-muted-foreground hover:text-red-600"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </CardHeader>
-
-                    <CardContent className="p-4 grid gap-4 md:grid-cols-4">
-                      {/* Photo preview */}
-                      <div className="md:col-span-1">
-                        {item.photoUrl ? (
-                          <div className="rounded-lg overflow-hidden border bg-black/5 relative aspect-video md:aspect-square flex items-center justify-center shadow-sm">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={item.photoUrl}
-                              alt="Bulgu Fotoğrafı"
-                              className="object-cover w-full h-full"
-                            />
-                          </div>
-                        ) : (
-                          <div className="rounded-lg border border-dashed aspect-video md:aspect-square flex flex-col items-center justify-center text-xs text-muted-foreground p-3 text-center bg-muted/20">
-                            <HardHat className="h-6 w-6 mb-1 opacity-40" />
-                            Fotoğraf Yok
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Inputs */}
-                      <div className="md:col-span-3 space-y-3">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-1">
-                            <Label className="text-xs">Şantiye İçi Konum</Label>
-                            <Input
-                              placeholder="Örn: A Blok 3. Kat / Asansör Boşluğu"
-                              value={item.location || ''}
-                              onChange={(e) => handleUpdateFinding(item.id, 'location', e.target.value)}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Mevzuat Referansı</Label>
-                            <Input
-                              placeholder="Örn: Yapı İşlerinde İSG Yönetmeliği Ek-4 Md. 12"
-                              value={item.regulationRef}
-                              onChange={(e) => handleUpdateFinding(item.id, 'regulationRef', e.target.value)}
-                              className="h-8 text-xs font-mono"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="space-y-1">
-                          <Label className="text-xs">Tespit Edilen Uygunsuzluk</Label>
-                          <Textarea
-                            placeholder="Tehlikenin net açıklaması..."
-                            value={item.description}
-                            onChange={(e) => handleUpdateFinding(item.id, 'description', e.target.value)}
-                            rows={2}
-                            className="text-xs"
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <Label className="text-xs">Alınması Gereken Önlem / Aksiyon</Label>
-                          <Textarea
-                            placeholder="Yapılması gereken teknik tedbir..."
-                            value={item.suggestedAction}
-                            onChange={(e) => handleUpdateFinding(item.id, 'suggestedAction', e.target.value)}
-                            rows={2}
-                            className="text-xs"
-                          />
-                        </div>
-
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-1">
-                            <Label className="text-xs">Sorumlu Birim / Kişi</Label>
-                            <Input
-                              placeholder="Örn: Kalıp Taşeronu / Saha Şefi"
-                              value={item.responsible}
-                              onChange={(e) => handleUpdateFinding(item.id, 'responsible', e.target.value)}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Termin Tarihi</Label>
-                            <Input
-                              type="date"
-                              value={item.deadline}
-                              onChange={(e) => handleUpdateFinding(item.id, 'deadline', e.target.value)}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
-              })}
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <p className="field-page-kicker">TESPİT DOSYASI</p>
+              <strong className="text-sm">{findings.length} bulgu · {stats.high} yüksek risk</strong>
             </div>
-          )}
-
-          {/* Quick tab switch footer */}
-          <div className="flex justify-between items-center pt-4 border-t">
-            <span className="text-xs text-muted-foreground">
-              Tüm bulguları tamamladıktan sonra künye ve imza alanlarını kontrol edebilirsiniz.
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setActiveTab('details')}
-              className="text-xs font-medium"
-            >
-              Şantiye Künyesi →
+            <Button type="button" variant="outline" size="sm" onClick={handleAddManualFinding}>
+              <Plus size={14} /> Manuel bulgu ekle
             </Button>
           </div>
+
+          {activeFinding ? (
+            <section className="inspection-workbench" aria-label="Seçili saha bulgusu">
+              <div className="inspection-evidence-pane">
+                <div className="inspection-pane-heading">
+                  <h2>Fotoğraf ve kanıt</h2>
+                  <span>{findings.indexOf(activeFinding) + 1} / {findings.length}</span>
+                </div>
+                {activeFinding.photoUrl ? (
+                  <InspectionPhotoAnnotation
+                    photoUrl={activeFinding.photoUrl}
+                    annotation={activeFinding.photoAnnotation}
+                    label={`BULGU ${findings.indexOf(activeFinding) + 1}`}
+                    onChange={(annotation) => handleUpdateFinding(activeFinding.id, 'photoAnnotation', annotation)}
+                  />
+                ) : (
+                  <div className="inspection-no-photo">
+                    <div>
+                      <strong>Bu manuel bulguya bağlı fotoğraf yok</strong>
+                      <p>Fotoğraf ekleyip analiz ettirebilir veya bu bulguyu metinle tamamlayabilirsiniz.</p>
+                    </div>
+                  </div>
+                )}
+                {findings.some((item) => item.photoUrl) ? (
+                  <div className="inspection-photo-rail" aria-label="Bulgu fotoğrafları">
+                    {findings.filter((item) => item.photoUrl).map((item, index) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className="inspection-photo-thumb"
+                        aria-pressed={item.id === activeFinding.id}
+                        onClick={() => setActiveFindingId(item.id)}
+                        aria-label={`${index + 1}. bulguyu seç: ${item.description || 'Yeni bulgu'}`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={item.photoUrl} alt="" />
+                        <span>Fotoğraf {index + 1}{item.photoAnnotation ? ' · işaretli' : ''}</span>
+                      </button>
+                    ))}
+                    <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={isAnalyzing}>
+                      <Plus size={14} /> Ekle
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="inspection-detail-pane">
+                <div className="inspection-detail-top">
+                  <div>
+                    <p className="inspection-finding-counter">BULGU {findings.indexOf(activeFinding) + 1} / {findings.length}</p>
+                    <h2>{activeFinding.description.split(/[.!?]/)[0] || 'Yeni saha bulgusu'}</h2>
+                    <p className="inspection-location"><MapPin size={13} /> {activeFinding.location || location || 'Saha konumu ekleyin'}</p>
+                  </div>
+                  <span className="inspection-risk-pill" data-risk={activeFinding.riskLevel}>
+                    {activeFinding.riskLevel === 'high' ? 'YÜKSEK RİSK' : activeFinding.riskLevel === 'medium' ? 'ORTA RİSK' : 'DÜŞÜK RİSK'}
+                  </span>
+                </div>
+
+                <div className="inspection-edit-fields">
+                  <div>
+                    <Label>Şantiye içi konum</Label>
+                    <Input value={activeFinding.location || ''} placeholder="A Blok · 3. kat · kuzey cephe" onChange={(event) => handleUpdateFinding(activeFinding.id, 'location', event.target.value)} />
+                  </div>
+                  <div>
+                    <Label>Uygunsuzluk tespiti</Label>
+                    <Textarea rows={2} value={activeFinding.description} onChange={(event) => handleUpdateFinding(activeFinding.id, 'description', event.target.value)} />
+                  </div>
+                  <div>
+                    <Label>İlgili mevzuat</Label>
+                    <Input value={activeFinding.regulationRef} onChange={(event) => handleUpdateFinding(activeFinding.id, 'regulationRef', event.target.value)} />
+                  </div>
+                  <div>
+                    <Label>Düzeltici faaliyet</Label>
+                    <Textarea rows={2} value={activeFinding.suggestedAction} onChange={(event) => handleUpdateFinding(activeFinding.id, 'suggestedAction', event.target.value)} />
+                  </div>
+                  <div className="inspection-edit-meta">
+                    <div>
+                      <Label>Sorumlu</Label>
+                      <Input value={activeFinding.responsible} onChange={(event) => handleUpdateFinding(activeFinding.id, 'responsible', event.target.value)} />
+                    </div>
+                    <div>
+                      <Label>Termin</Label>
+                      <Input type="date" value={activeFinding.deadline} onChange={(event) => handleUpdateFinding(activeFinding.id, 'deadline', event.target.value)} />
+                    </div>
+                  </div>
+                  <div className="inspection-edit-meta">
+                    <div>
+                      <Label>Risk seviyesi</Label>
+                      <Select value={activeFinding.riskLevel} onValueChange={(value: ISGRiskLevel) => handleUpdateFinding(activeFinding.id, 'riskLevel', value)}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="high">Yüksek risk</SelectItem>
+                          <SelectItem value="medium">Orta risk</SelectItem>
+                          <SelectItem value="low">Düşük risk</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Aksiyon durumu</Label>
+                      <Select value={activeFinding.status} onValueChange={(value: 'open' | 'closed') => handleUpdateFinding(activeFinding.id, 'status', value)}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="open">Açık</SelectItem>
+                          <SelectItem value="closed">Giderildi</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <Button type="button" variant="ghost" size="sm" className="justify-self-start text-red-700" onClick={() => handleDeleteFinding(activeFinding.id)}>
+                    <Trash2 size={14} /> Bu bulguyu sil
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <section className="inspection-empty-workbench">
+              <div className="inspection-sample-visual">
+                <span>İŞARETLEME ÖRNEĞİ · RAPORDA FOTOĞRAF</span>
+                <div className="inspection-sample-photo">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/inspection/iskele-kenar-koruma.jpg" alt="İskele kenarında korkuluk eksikliğini gösteren örnek saha fotoğrafı" />
+                  <span className="inspection-sample-box" aria-hidden="true"><span>01</span></span>
+                </div>
+              </div>
+              <div>
+                <p className="field-page-kicker">FOTOĞRAFLA BAŞLAYIN</p>
+                <h2>Kanıtı bulguya dönüştürün.</h2>
+                <p>Fotoğraf eklediğinizde AI tespit ve mevzuat önerir. Riskli alanı fotoğraf üzerinde siz belirleyebilir, rapora işaretli olarak ekleyebilirsiniz.</p>
+                <div className="inspection-upload-actions">
+                  <Button type="button" onClick={() => cameraInputRef.current?.click()} disabled={isAnalyzing}><Camera size={15} /> Kamerayı aç</Button>
+                  <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} disabled={isAnalyzing}><Upload size={15} /> Fotoğraf seç</Button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {findings.length > 1 ? (
+            <div className="inspection-finding-index" aria-label="Tüm saha bulguları">
+              {findings.map((item, index) => (
+                <button type="button" key={item.id} aria-pressed={item.id === activeFinding?.id} onClick={() => setActiveFindingId(item.id)}>
+                  <span>{String(index + 1).padStart(2, '0')}</span>
+                  <span><strong>{item.description.split(/[.!?]/)[0] || 'Yeni saha bulgusu'}</strong><small>{item.location || 'Konum eklenmedi'} · {item.status === 'open' ? 'Açık aksiyon' : 'Giderildi'}</small></span>
+                  <em>{item.riskLevel === 'high' ? 'ACİL' : item.riskLevel === 'medium' ? 'ORTA' : 'DÜŞÜK'}</em>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end pt-1">
+            <Button type="button" onClick={() => setActiveTab('details')}>Rapor bilgilerine geç <ChevronRight size={15} /></Button>
+          </div>
+
         </TabsContent>
 
         {/* ---------------- TAB 2: ŞANTİYE & KÜNYE DETAYLARI ---------------- */}
@@ -961,7 +842,7 @@ export default function IsgDenetimPage() {
               onClick={() => setActiveTab('signatures')}
               className="text-xs font-medium"
             >
-              İmza ve Notlara İlerle →
+              İmza ve notlara ilerle →
             </Button>
           </div>
         </TabsContent>
@@ -1053,10 +934,10 @@ export default function IsgDenetimPage() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setActiveTab('details')}
+                onClick={() => setActiveTab('details')}
               className="text-xs font-medium w-full sm:w-auto"
             >
-              ← Şantiye Künyesine Dön
+              ← Rapor bilgilerine dön
             </Button>
 
             <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -1070,17 +951,91 @@ export default function IsgDenetimPage() {
                 PDF İndir
               </Button>
               <Button
-                onClick={handleSaveReport}
-                disabled={isSaving || isAnalyzing}
+                onClick={() => setActiveTab('review')}
+                disabled={isAnalyzing}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 font-semibold text-xs sm:text-sm h-10 px-6 gap-2 shadow-sm"
               >
                 {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Raporu Kaydet ve Bitir
+                Önizlemeye geç →
               </Button>
             </div>
           </div>
         </TabsContent>
+        <TabsContent value="review" className="inspection-review">
+          <article className="inspection-review-sheet">
+            <header>
+              <div>
+                <p className="field-page-kicker">İSG SAHA ASİSTANI · {reportNumber}</p>
+                <h2>Saha Denetim Raporu</h2>
+              </div>
+              <span className="inspection-risk-pill" data-risk={stats.high ? 'high' : stats.medium ? 'medium' : 'low'}>
+                {stats.total} bulgu · {stats.high} yüksek risk
+              </span>
+            </header>
+            <div className="inspection-review-meta">
+              <strong>{projectName || 'Şantiye adı eklenmedi'}</strong>
+              <p>{location || 'Konum belirtilmedi'} · {inspectionDate} · {weather} · {workerCount || '—'} çalışan</p>
+              <p>Hazırlayan: {inspectorName || 'İş Güvenliği Uzmanı'} · {inspectorTitle}</p>
+            </div>
+            <h3>Tespitler ve düzeltici faaliyetler</h3>
+            {findings.length ? findings.map((item, index) => (
+              <section className="inspection-review-finding" key={item.id}>
+                {item.photoUrl ? (
+                  <InspectionPhotoAnnotation
+                    photoUrl={item.photoUrl}
+                    annotation={item.photoAnnotation}
+                    label={`BULGU ${index + 1}`}
+                    editable={false}
+                  />
+                ) : <div className="inspection-review-photo-empty">Fotoğraf eklenmedi</div>}
+                <div>
+                  <p className="inspection-finding-counter">BULGU {index + 1} · {item.riskLevel === 'high' ? 'YÜKSEK RİSK' : item.riskLevel === 'medium' ? 'ORTA RİSK' : 'DÜŞÜK RİSK'}</p>
+                  <h3>{item.description || 'Uygunsuzluk açıklaması girilmedi'}</h3>
+                  <p><strong>Konum:</strong> {item.location || 'Saha genel'}</p>
+                  <p><strong>Mevzuat:</strong> {item.regulationRef}</p>
+                  <p><strong>Düzeltici faaliyet:</strong> {item.suggestedAction}</p>
+                  <p><strong>Sorumlu:</strong> {item.responsible} · <strong>Termin:</strong> {item.deadline}</p>
+                </div>
+              </section>
+            )) : <p>Önizleme için önce en az bir bulgu ekleyin.</p>}
+            {generalNotes ? <div className="inspection-review-notes"><strong>Genel değerlendirme</strong><p>{generalNotes}</p></div> : null}
+            <footer className="inspection-review-signatures">
+              <span><strong>İSG Uzmanı</strong>{inspectorName || 'Ad Soyad'}<small>{inspectorTitle}</small></span>
+              <span><strong>Şantiye Yetkilisi</strong>{employerRepName}<small>{employerRepTitle}</small></span>
+            </footer>
+          </article>
+          <aside className="inspection-review-side">
+            <div>
+              <p className="field-page-kicker">SON KONTROL</p>
+              <h2>Rapor hazır mı?</h2>
+              <p className="text-sm text-muted-foreground">PDF çıktısını indirmeden veya raporu kaydetmeden önce bilgileri kontrol edin.</p>
+            </div>
+            <Button type="button" onClick={handleDownloadCurrentPDF} disabled={isExportingPDF || isAnalyzing || findings.length === 0}>
+              {isExportingPDF ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} PDF’yi indir
+            </Button>
+            <Button type="button" variant="outline" onClick={handleSaveReport} disabled={isSaving || isAnalyzing}>
+                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} {editingReportId ? 'Değişiklikleri kaydet' : 'Raporu kaydet'}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setActiveTab('signatures')}>
+              <Eye className="h-4 w-4" /> İmza ve notları düzenle
+            </Button>
+          </aside>
+        </TabsContent>
       </Tabs>
     </div>
+  )
+}
+
+export default function IsgDenetimPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="field-page flex min-h-[60vh] items-center justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        </div>
+      }
+    >
+      <IsgDenetimContent />
+    </Suspense>
   )
 }

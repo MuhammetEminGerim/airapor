@@ -29,6 +29,8 @@ type BannerState = {
   message?: string
 }
 
+const ALLOWED_LOGO_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+
 const SAMPLE_COMPANY_LOGO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAA8CAIAAAAiz+n/AAAApElEQVR4nO3WsQmAUAxF0b+Mk7m4vWAtIugCFhYSQ3Lgdq8Jp8rYj1MBjd8vaBJo0LUCDbpWoEHXKhR62a5sgQYNGjRo0KCbQE/zGhlo0KBBgwadD/qN+ydr968DNGjQoEGDBg0aNGjQoEGDBg0aNGjQoEGDBg0aNGjQXaEfXWICDRo0aNCgc0AnCTRo0KBBgwYNGjTo9NCdAw26VqBB1wo06FrdPXHq0v5nM0IAAAAASUVORK5CYII='
 
 const SAMPLE_OSGB_LOGO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAA8CAIAAAAiz+n/AAAAoUlEQVR4nO3QwQmAMBAAwZRgy5ZlL5bgXxEfFiCYECGRy8AWsEw6zksNSt0PBgk06FiBBh0r0KBj1QF63bc/BBo0aNCgQYMG/Wxa5vdAgwYNGjRo0KBBgwYNGjRo0AXQWcfvgQYNGjRo0KBBgwYNGjRo0KALqnDMBho0aNCgQYMGDRo0aNCgQYNuEmjQoEGDBg06PPSYgQYdK9CgYwUadKxu0WmE/OtPHSMAAAAASUVORK5CYII='
@@ -102,22 +104,12 @@ export default function SettingsPage() {
         if (error) throw error
 
         setFullName(data?.full_name || '')
-        const hasSavedISG = Boolean(data?.company_name || data?.osgb_name || data?.certificate_no)
-        if (hasSavedISG) {
-          setCompanyName(data?.company_name || '')
-          setCompanyLogoUrl(data?.company_logo_url || '')
-          setOsgbName(data?.osgb_name || '')
-          setOsgbLogoUrl(data?.osgb_logo_url || '')
-          setInspectorTitle(data?.inspector_title || 'A Sınıfı İş Güvenliği Uzmanı')
-          setCertificateNo(data?.certificate_no || '')
-        } else {
-          setCompanyName('Bölen İnşaat ve Taahhüt A.Ş.')
-          setCompanyLogoUrl(SAMPLE_COMPANY_LOGO)
-          setOsgbName('Kuzey Ortak Sağlık Güvenlik Birimi (OSGB)')
-          setOsgbLogoUrl(SAMPLE_OSGB_LOGO)
-          setInspectorTitle('A Sınıfı İş Güvenliği Uzmanı')
-          setCertificateNo('142857')
-        }
+        setCompanyName(data?.company_name || '')
+        setCompanyLogoUrl(data?.company_logo_url || '')
+        setOsgbName(data?.osgb_name || '')
+        setOsgbLogoUrl(data?.osgb_logo_url || '')
+        setInspectorTitle(data?.inspector_title || 'A Sınıfı İş Güvenliği Uzmanı')
+        setCertificateNo(data?.certificate_no || '')
         setHasStoredApiKey(Boolean(data?.gemini_api_key))
         setApiKey('')
         setProfileBanner(null)
@@ -177,41 +169,42 @@ export default function SettingsPage() {
     }
   }
 
-  const [emailNotifications, setEmailNotifications] = useState(true)
-
-  useEffect(() => {
-    const saved = localStorage.getItem('isg_email_notifications')
-    if (saved !== null) {
-      setEmailNotifications(saved === 'true')
-    }
-  }, [])
-
-  const handleToggleNotifications = (checked: boolean) => {
-    setEmailNotifications(checked)
-    localStorage.setItem('isg_email_notifications', String(checked))
-    toast.success(checked ? 'E-posta bildirimleri aktif edildi.' : 'E-posta bildirimleri kapatıldı.')
-  }
-
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'company' | 'osgb') => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
+
+    if (!ALLOWED_LOGO_MIME_TYPES.has(file.type)) {
+      toast.error('Lütfen yalnızca PNG, JPEG veya WEBP formatında logo yükleyin.')
+      return
+    }
+
     if (file.size > 2 * 1024 * 1024) {
       toast.error('Logo dosyası en fazla 2MB olabilir.')
+      return
+    }
+
+    if (!userId) {
+      toast.error('Oturum doğrulanamadı. Lütfen sayfayı yenileyip tekrar deneyin.')
       return
     }
 
     const toastId = toast.loading(`${target === 'company' ? 'Firma' : 'OSGB'} logosu işleniyor...`)
 
     try {
-      // 1. Try Supabase Storage upload first
-      const fileExt = file.name.split('.').pop() || 'png'
-      const filePath = `logos/${userId || 'anon'}-${target}-${Date.now()}.${fileExt}`
+      // 1. Try Supabase Storage upload first under user-owned folder prefix
+      const fileExt = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg'
+      const uniqueId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      const filePath = `${userId}/logos/${target}-${uniqueId}.${fileExt}`
 
       const { data, error } = await supabase.storage
         .from('isg-photos')
         .upload(filePath, file, {
-          contentType: file.type || 'image/png',
-          upsert: true,
+          contentType: file.type,
+          upsert: false,
         })
 
       if (!error && data) {
@@ -521,7 +514,7 @@ export default function SettingsPage() {
                           <UploadCloud className="h-4 w-4 text-blue-600" /> Logo Yükle
                           <input
                             type="file"
-                            accept="image/*"
+                            accept="image/png,image/jpeg,image/webp"
                             className="hidden"
                             onChange={(e) => handleLogoUpload(e, 'company')}
                           />
@@ -574,7 +567,7 @@ export default function SettingsPage() {
                           <UploadCloud className="h-4 w-4 text-emerald-600" /> Logo Yükle
                           <input
                             type="file"
-                            accept="image/*"
+                            accept="image/png,image/jpeg,image/webp"
                             className="hidden"
                             onChange={(e) => handleLogoUpload(e, 'osgb')}
                           />
@@ -626,7 +619,7 @@ export default function SettingsPage() {
                         </div>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>Profil fotoğrafı Gravatar üzerinden e-posta adresinize göre otomatik çekilir.</p>
+                        <p>Profil fotoğrafı olarak adınızın baş harfi gösterilir; bireysel fotoğraf yükleme henüz hazır değil.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -671,20 +664,23 @@ export default function SettingsPage() {
               <CardDescription>Uygulamanın bildirim ve davranış ayarlarını yapılandırın.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="flex items-center justify-between space-x-2 border p-4 rounded-xl bg-card">
-                <Label htmlFor="notifications" className="flex flex-col space-y-1 cursor-pointer">
+              <div className="flex items-center justify-between space-x-2 border p-4 rounded-xl bg-muted/30">
+                <Label htmlFor="notifications" className="flex flex-col space-y-1">
                   <span className="font-semibold text-sm flex items-center gap-2">
                     E-posta Bildirimleri
-                    <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                      Beta
+                    <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                      Yakında
                     </span>
                   </span>
-                  <span className="font-normal text-xs text-muted-foreground">Saha denetim raporu üretildiğinde e-posta özeti al.</span>
+                  <span className="font-normal text-xs text-muted-foreground">
+                    Raporlar üretildiğinde otomatik e-posta özeti gönderimi yakında eklenecektir.
+                  </span>
                 </Label>
                 <Switch
                   id="notifications"
-                  checked={emailNotifications}
-                  onCheckedChange={handleToggleNotifications}
+                  checked={false}
+                  disabled
+                  aria-label="E-posta Bildirimleri (Yakında)"
                 />
               </div>
             </CardContent>

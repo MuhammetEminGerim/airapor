@@ -78,6 +78,7 @@ Uygulama varsayılan olarak [http://localhost:3000](http://localhost:3000) adres
 | `USER_API_KEY_ENCRYPTION_KEY` | Evet | Kullanıcı API anahtarlarını şifrelemek için uzun secret |
 | `ENABLE_MODEL_DEBUG_ENDPOINT` | Hayır | `/api/test-models` endpoint'ini non-prod ortamda açar |
 | `DEBUG_MODEL_ALLOWED_USER_IDS` | Hayır | Debug endpoint erişimi için virgülle ayrılmış kullanıcı ID listesi |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Hayır | Üretimde kalıcı, instance'lar arası rate limit için Upstash Redis REST bilgileri |
 
 ## Komutlar
 

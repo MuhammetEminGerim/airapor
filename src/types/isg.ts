@@ -2,9 +2,18 @@ export type ISGRiskLevel = 'high' | 'medium' | 'low'
 
 export type ISGFindingStatus = 'open' | 'closed'
 
+/** Rectangle normalized to the original image dimensions (0–1). */
+export interface ISGPhotoAnnotation {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface ISGFinding {
   id: string
   photoUrl?: string
+  photoAnnotation?: ISGPhotoAnnotation
   location?: string // Şantiye içi konum (örn: A Blok 3. Kat, Asansör Boşluğu, Şantiye Girişi)
   description: string // Tespit / Uygunsuzluk açıklaması
   regulationRef: string // İlgili Kanun/Yönetmelik (Örn: 6331 s. İSGK Md. 4, Yapı İşl. Yön. Ek-4 Md. 12)

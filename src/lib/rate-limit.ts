@@ -11,7 +11,7 @@ export interface RateLimitResult {
   reset?: number
 }
 
-// Synchronous rate limiter (compatible with existing calls, local memory store with sliding reset)
+// Synchronous rate limiter (compatible with existing calls, local memory store with fixed window)
 export function rateLimit(ip: string, limit: number = 5, windowMs: number = 60 * 1000): RateLimitResult {
   const now = Date.now()
   const record = store.get(ip)
@@ -35,7 +35,7 @@ export function rateLimit(ip: string, limit: number = 5, windowMs: number = 60 *
   return { success: true, remaining: limit - record.count, reset: record.lastReset + windowMs }
 }
 
-// Asynchronous rate limiter supporting Upstash Redis REST API when available in production
+// Asynchronous rate limiter supporting Upstash Redis REST API with time-bucketed fixed windows
 export async function checkRateLimit(
   key: string,
   limit: number = 5,
@@ -46,7 +46,11 @@ export async function checkRateLimit(
 
   if (redisUrl && redisToken) {
     try {
-      const windowSeconds = Math.ceil(windowMs / 1000)
+      const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000))
+      const bucket = Math.floor(Date.now() / windowMs)
+      const bucketKey = `ratelimit:${key}:${bucket}`
+      const bucketReset = (bucket + 1) * windowMs
+
       const res = await fetch(`${redisUrl}/pipeline`, {
         method: 'POST',
         headers: {
@@ -54,8 +58,8 @@ export async function checkRateLimit(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify([
-          ['INCR', `ratelimit:${key}`],
-          ['EXPIRE', `ratelimit:${key}`, windowSeconds],
+          ['INCR', bucketKey],
+          ['EXPIRE', bucketKey, windowSeconds],
         ]),
         cache: 'no-store',
       })
@@ -67,7 +71,7 @@ export async function checkRateLimit(
           return {
             success: count <= limit,
             remaining: Math.max(0, limit - count),
-            reset: Date.now() + windowMs,
+            reset: bucketReset,
           }
         }
       }
@@ -79,11 +83,11 @@ export async function checkRateLimit(
   return rateLimit(key, limit, windowMs)
 }
 
-// Her 10 dakikada bir eski kayıtları temizleyen garbage collector
+// Periodically purge expired local rate limit entries.
 const gcInterval = setInterval(() => {
   const now = Date.now()
   for (const [key, value] of store.entries()) {
-    if (now - value.lastReset > 60 * 1000 * 10) {
+    if (now - value.lastReset > 60 * 1000 * 60) {
       store.delete(key)
     }
   }

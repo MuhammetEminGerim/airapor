@@ -59,19 +59,8 @@ export function getGeminiModel(userApiKey?: string) {
 }
 
 export function getGeminiVisionModel(userApiKey?: string) {
-  const apiKey = (userApiKey && userApiKey.trim() !== '') ? userApiKey : process.env.GEMINI_API_KEY
-
-  if (!apiKey) {
-    throw new Error('Gemini API Key is missing. Please set it in .env or provide it in user settings.')
-  }
-
-  const genAI = new GoogleGenerativeAI(apiKey)
-  const baseVisionModel = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
-
-  return {
-    ...baseVisionModel,
-    generateContent: (...args: GenerateContentArgs) => generateWithRetry(baseVisionModel, args)
-  }
+  // Vision istekleri de aynı model üzerinden yürütülür; ayrı fabrika tutulmaz.
+  return getGeminiModel(userApiKey)
 }
 
 // Backward compatibility (lazy evaluated to prevent module-level crash if env key is missing)

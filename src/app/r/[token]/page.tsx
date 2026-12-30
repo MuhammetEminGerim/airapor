@@ -7,6 +7,8 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import type { ISGReportData } from '@/types/isg'
 import { PublicISGDownloadButton } from '@/components/features/public-isg-download'
+import { InspectionPhotoAnnotation } from '@/components/features/inspection-photo-annotation'
+import { isValidUuid } from '@/lib/security'
 
 export default async function PublicReportPage({
   params,
@@ -14,13 +16,17 @@ export default async function PublicReportPage({
   params: Promise<{ token: string }>
 }) {
   const { token } = await params
+  if (!isValidUuid(token)) {
+    notFound()
+  }
+
   const supabase = await createClient()
   const nowIso = new Date().toISOString()
 
   // Token ile raporu çek
   const { data: report, error } = await supabase
     .from('reports')
-    .select('*, profiles(full_name)')
+    .select('id, title, type, content, created_at, report_number, isg_data, is_public, share_expires_at')
     .eq('share_token', token)
     .eq('is_public', true)
     .gt('share_expires_at', nowIso)
@@ -159,9 +165,13 @@ export default async function PublicReportPage({
                       </CardHeader>
                       <CardContent className="p-4 grid gap-4 sm:grid-cols-4">
                         {f.photoUrl ? (
-                          <div className="sm:col-span-1 rounded-lg overflow-hidden border aspect-video sm:aspect-square bg-muted/40 flex items-center justify-center">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={f.photoUrl} alt="Bulgu Fotoğrafı" className="w-full h-full object-cover" />
+                          <div className="sm:col-span-1">
+                            <InspectionPhotoAnnotation
+                              photoUrl={f.photoUrl}
+                              annotation={f.photoAnnotation}
+                              label={`Bulgu ${idx + 1}`}
+                              editable={false}
+                            />
                           </div>
                         ) : null}
                         <div className={`space-y-2 text-xs ${f.photoUrl ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
@@ -181,6 +191,19 @@ export default async function PublicReportPage({
                             <span>Sorumlu: <strong>{f.responsible}</strong></span>
                             <span>Termin: <strong>{f.deadline}</strong></span>
                           </div>
+                          {f.resolvedPhotoUrl ? (
+                            <div className="pt-3 border-t space-y-1.5">
+                              <span className="text-muted-foreground font-medium block text-[11px]">
+                                Giderim Fotoğrafı:
+                              </span>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={f.resolvedPhotoUrl}
+                                alt={`Bulgu ${idx + 1} giderim fotoğrafı`}
+                                className="max-h-56 rounded-lg border object-contain bg-muted/20"
+                              />
+                            </div>
+                          ) : null}
                         </div>
                       </CardContent>
                     </Card>
@@ -188,6 +211,19 @@ export default async function PublicReportPage({
                 })}
               </div>
             </div>
+
+            {isgData.generalNotes ? (
+              <Card className="border-border/60 shadow-sm">
+                <CardContent className="p-6 space-y-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block">
+                    Genel Değerlendirme ve Notlar
+                  </span>
+                  <p className="text-sm leading-relaxed text-foreground whitespace-pre-wrap">
+                    {isgData.generalNotes}
+                  </p>
+                </CardContent>
+              </Card>
+            ) : null}
 
             {/* Signatures */}
             <Card className="border-border/60 shadow-sm">

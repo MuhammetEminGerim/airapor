@@ -1,13 +1,18 @@
+import { randomUUID } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { getGeminiVisionModel } from '@/lib/gemini'
 import { createClient } from '@/lib/supabase-server'
-import { PlanType, PLAN_LIMITS } from '@/lib/constants'
+import { DAILY_AI_QUOTAS, PlanType, PLAN_LIMITS } from '@/lib/constants'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { decryptSecret } from '@/lib/secrets'
+import {
+  detectImageMimeFromMagicBytes,
+  extensionForImageMime,
+  sanitizePromptContextText,
+} from '@/lib/security'
 import type { ISGRiskLevel } from '@/types/isg'
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 // 10MB max
-const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/jpg'])
 
 interface AIAnalysisOutput {
   hazardDetected: boolean
@@ -67,7 +72,7 @@ export async function POST(req: NextRequest) {
     // Kullanıcının profilini, API Key'ini ve Plan bilgisini çek
     const { data: profile } = await supabase
       .from('profiles')
-      .select('*')
+      .select('plan, gemini_api_key')
       .eq('id', user.id)
       .single()
 
@@ -95,9 +100,10 @@ export async function POST(req: NextRequest) {
     }
 
     const formData = await req.formData()
-    const file = formData.get('photo') as File | null
-    const location = (formData.get('location') as string) || ''
-    const projectContext = (formData.get('projectContext') as string) || ''
+    const photoEntry = formData.get('photo')
+    const file = photoEntry instanceof File ? photoEntry : null
+    const location = sanitizePromptContextText(formData.get('location'), 120)
+    const projectContext = sanitizePromptContextText(formData.get('projectContext'), 200)
 
     if (!file) {
       return NextResponse.json({ error: 'Fotoğraf yüklenmedi.' }, { status: 400 })
@@ -114,28 +120,40 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const mimeType = file.type || 'image/jpeg'
-    if (!ALLOWED_IMAGE_TYPES.has(mimeType)) {
+    const arrayBuffer = await file.arrayBuffer()
+    const buffer = Buffer.from(arrayBuffer)
+    const detectedMime = detectImageMimeFromMagicBytes(buffer)
+
+    if (!detectedMime) {
       return NextResponse.json(
-        { error: 'Geçersiz dosya türü. Lütfen JPEG, PNG veya WEBP formatında fotoğraf yükleyin.' },
+        { error: 'Geçersiz dosya içeriği. Lütfen gerçek JPEG, PNG veya WEBP fotoğrafı yükleyin.' },
         { status: 415 }
       )
     }
 
-    const arrayBuffer = await file.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
+    if (!userApiKey) {
+      const dailyQuota = DAILY_AI_QUOTAS[userPlan] || DAILY_AI_QUOTAS.free
+      const dailyLimiter = await checkRateLimit(`ai-daily:${user.id}`, dailyQuota, 24 * 60 * 60 * 1000)
+      if (!dailyLimiter.success) {
+        return NextResponse.json(
+          { error: 'Günlük ücretsiz AI kullanım limitinize ulaştınız. Ayarlar sayfasından kendi Gemini API anahtarınızı ekleyerek devam edebilirsiniz.' },
+          { status: 429 }
+        )
+      }
+    }
+
     const base64Data = buffer.toString('base64')
 
     // 1. Storage bucket yüklemesi dene (hata verirse Base64 data-url fallback)
-    let photoUrl = `data:${mimeType};base64,${base64Data}`
+    let photoUrl = `data:${detectedMime};base64,${base64Data}`
     try {
-      const fileExt = file.name.split('.').pop() || 'jpg'
-      const filePath = `${user.id}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`
+      const fileExt = extensionForImageMime(detectedMime)
+      const filePath = `${user.id}/${randomUUID()}.${fileExt}`
       const { data: uploadData, error: uploadError } = await supabase.storage
         .from('isg-photos')
         .upload(filePath, buffer, {
-          contentType: mimeType,
-          upsert: true,
+          contentType: detectedMime,
+          upsert: false,
         })
 
       if (!uploadError && uploadData) {
@@ -152,17 +170,17 @@ export async function POST(req: NextRequest) {
 
     // 2. Gemini Vision ile analiz et
     let contextPrompt = ISG_SYSTEM_PROMPT
-    if (projectContext.trim()) {
-      contextPrompt += `\n\nŞANTİYE / İŞYERİ TÜRÜ: ${projectContext.trim()}`
+    if (projectContext) {
+      contextPrompt += `\n\nŞANTİYE / İŞYERİ BAĞLAMI (kullanıcı verisi): ${projectContext}`
     }
-    if (location.trim()) {
-      contextPrompt += `\nFOTOĞRAFIN ÇEKİLDİĞİ KONUM: ${location.trim()}`
+    if (location) {
+      contextPrompt += `\nFOTOĞRAFIN ÇEKİLDİĞİ KONUM (kullanıcı verisi): ${location}`
     }
 
     const mediaData = {
       inlineData: {
         data: base64Data,
-        mimeType: mimeType,
+        mimeType: detectedMime,
       },
     }
 
@@ -194,17 +212,22 @@ export async function POST(req: NextRequest) {
     }
 
     // Termin tarihini hesapla (YYYY-MM-DD)
+    const rawDays =
+      typeof parsed.suggestedDays === 'number' && Number.isFinite(parsed.suggestedDays)
+        ? parsed.suggestedDays
+        : 1
+    const clampedDays = Math.max(0, Math.min(365, Math.round(rawDays)))
     const deadlineDate = new Date()
-    deadlineDate.setDate(deadlineDate.getDate() + (parsed.suggestedDays || 1))
+    deadlineDate.setDate(deadlineDate.getDate() + clampedDays)
     const formattedDeadline = deadlineDate.toISOString().split('T')[0]
 
     return NextResponse.json({
       success: true,
       photoUrl,
       finding: {
-        id: `f-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+        id: `f-${randomUUID()}`,
         photoUrl,
-        location: location.trim() || undefined,
+        location: location || undefined,
         description: parsed.description || 'Görselde uygunsuzluk tespit edildi.',
         regulationRef: parsed.regulationRef || '6331 Sayılı İSG Kanunu',
         riskLevel: (['high', 'medium', 'low'].includes(parsed.riskLevel) ? parsed.riskLevel : 'high') as ISGRiskLevel,
@@ -217,7 +240,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error('İSG Photo Analysis Error:', error)
     return NextResponse.json(
-      { error: 'Fotoğraf analiz edilirken bir hata oluştu: ' + (error as Error).message },
+      { error: 'Fotoğraf analiz edilirken bir hata oluştu. Lütfen biraz sonra tekrar deneyin.' },
       { status: 500 }
     )
   }

@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import Image from 'next/image'
 import SiteNav from '@/components/landing/site-nav'
 import {
   ArrowDownRight,
@@ -51,7 +52,7 @@ function ReportSheet({ compact = false }: { compact?: boolean }) {
       <div className="lpv-report-rule" />
       <div className="lpv-report-finding-title"><span>01 — BULGULAR VE DEĞERLENDİRME</span><b>1 / 4</b></div>
       <div className="lpv-report-finding">
-        <div className="lpv-report-thumb"><img src="/landing-preview/saha-fotografi.png" alt="İskele platformundaki korkuluk eksiği" /></div>
+        <div className="lpv-report-thumb"><Image src="/landing-preview/saha-fotografi.png" alt="İskele platformundaki korkuluk eksiği" fill sizes="(max-width: 760px) 90vw, 28vw" /></div>
         <div className="lpv-report-finding-copy"><span className="lpv-risk-tag"><i /> YÜKSEK RİSK</span><h4>İskelede korkuluk eksikliği</h4><p>Çalışma platformunda düşmeye karşı üst korkuluk ve topuk levhası bulunmuyor.</p><div className="lpv-law-ref"><BookOpen size={12} /> Yapı İşlerinde İSG Yönetmeliği · Ek-4</div></div>
       </div>
       <div className="lpv-report-action"><Wrench size={13} /><span><b>Düzeltici faaliyet:</b> Eksik korkuluk ve topuk levhası tamamlanana kadar iskele kullanıma kapatılmalıdır.</span><b>24 saat</b></div>
@@ -85,10 +86,43 @@ function Steps({ direction }: { direction: Direction }) {
   )
 }
 
+const faqItems = [
+  {
+    q: 'Yapay zeka hangi mevzuatlara göre tespit yapıyor?',
+    a: 'Fotoğraflardaki uygunsuzluklar 6331 sayılı İş Sağlığı ve Güvenliği Kanunu ile Yapı İşlerinde İSG, İş Ekipmanları ve Kişisel Koruyucu Donanım yönetmelikleri referans alınarak taslak olarak eşleştirilir.',
+  },
+  {
+    q: 'Oluşturulan PDF raporunu düzenleyebilir miyim?',
+    a: 'Evet. İSG uzmanları tüm tespitleri, mevzuat maddelerini, risk derecelerini, sorumlu birimleri ve termin tarihlerini PDF indirmeden önce düzenleyip fotoğraflar üzerinde işaretleme yapabilir.',
+  },
+  {
+    q: 'Firma ve OSGB logolarımızı rapora ekleyebilir miyiz?',
+    a: 'Firma & Ayarlar bölümünden şantiye firma logonuzu, OSGB logonuzu ve belge numaranızı bir kez tanımlamanız yeterlidir; tüm yeni PDF raporlarına otomatik eklenir.',
+  },
+  {
+    q: 'Paylaşılan rapor bağlantıları güvenli mi?',
+    a: 'Paylaşım bağlantıları tahmin edilemeyen kimliklerle oluşturulur, varsayılan olarak 7 gün geçerlidir ve tek tıkla kapatılarak önceki bağlantı hemen iptal edilebilir.',
+  },
+] as const
+
 function CommonFooter({ direction }: { direction: Direction }) {
   return (
     <>
-      <section className={`lpv-close${direction === 3 ? ' lpv-close-yellow' : ''}`} id="sorular">
+      <section className="lpv-faq-section" id="sorular" aria-labelledby="faq-heading">
+        <div className="lpv-faq-header">
+          <span className="lpv-kicker">SIK SORULAN SORULAR</span>
+          <h2 id="faq-heading">Sahada merak edilenler.</h2>
+        </div>
+        <div className="lpv-faq-grid">
+          {faqItems.map((item) => (
+            <article className="lpv-faq-item" key={item.q}>
+              <h3>{item.q}</h3>
+              <p>{item.a}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+      <section className={`lpv-close${direction === 3 ? ' lpv-close-yellow' : ''}`}>
         <div><span className="lpv-kicker">SAHA EKİBİNİZ İÇİN</span><h2>Bir sonraki denetimin<br />raporu hazır olsun.</h2><p>İSG Saha Asistanı’nı beta süresince ücretsiz deneyin.</p></div>
         <Link className="lpv-button" href={signUpHref}>Ücretsiz beta’ya katıl <ArrowRight size={17} /></Link>
       </section>
@@ -110,7 +144,7 @@ export default function LandingDesignOne({ showNav = true }: { showNav?: boolean
             <div className="lpv-hero-actions"><Link className="lpv-button" href={signUpHref}>Ücretsiz beta’ya katıl <ArrowRight size={17} /></Link><a className="lpv-text-link" href="#nasil-calisir">Nasıl çalıştığını gör <ArrowDownRight size={15} /></a></div>
             <TrustLine />
           </div>
-          <div className="lpv-photo-visual"><img src="/landing-preview/saha-fotografi.png" alt="İş güvenliği uzmanı iskeledeki açık kenarı fotoğraflıyor" />
+          <div className="lpv-photo-visual"><Image src="/landing-preview/saha-fotografi.png" alt="İş güvenliği uzmanı iskeledeki açık kenarı fotoğraflıyor" fill priority sizes="(max-width: 760px) 100vw, 58vw" />
             <div className="lpv-scan-box"><span>01</span><i /></div>
             <article className="lpv-detection-note"><span className="lpv-risk-tag"><i /> YÜKSEK RİSK</span><h3>Korkuluk eksikliği</h3><p>Yüksekten düşme riski belirlenmiştir.</p><div><BookOpen size={14} /><span>Yapı İşleri İSG Yönetmeliği<br /><b>Ek-4 · Madde 12</b></span></div></article>
             <span className="lpv-image-caption">SAHA DENETİMİ · ÖRNEK GÖRSEL</span>
